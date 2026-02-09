@@ -66,3 +66,35 @@ GlobalIdService::getGlobalIdsByLocalIds(const std::string &tableName,
 
     co_return out;
 }
+
+drogon::Task<GlobalIdService::LookupResult> GlobalIdService::getByGlobalId(int64_t globalId) const
+{
+    LookupResult out;
+    if (globalId <= 0)
+    {
+        co_return out;
+    }
+
+    try
+    {
+        auto dbClient = drogon::app().getDbClient("default");
+        const auto rows = co_await dbClient->execSqlCoro(
+            "SELECT object_type, object_id FROM public.global_object_registry WHERE global_id = $1",
+            globalId);
+        if (rows.empty())
+        {
+            co_return out;
+        }
+        const auto &r = rows.front();
+        out.objectType = r["object_type"].as<std::string>();
+        out.objectId = r["object_id"].as<int64_t>();
+        out.found = true;
+    }
+    catch (const drogon::orm::DrogonDbException &e)
+    {
+        LOG_ERROR(std::string("GlobalIdService DB error: ") + e.base().what());
+        throw;
+    }
+
+    co_return out;
+}

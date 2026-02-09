@@ -92,6 +92,19 @@ inline bool tryGetObjectTypeByTableName(const std::string &tableName, std::strin
     return true;
 }
 
+inline bool tryGetTableNameByObjectType(const std::string &objectType, std::string &outTableName)
+{
+    for (const auto &entry : kTableObjectTypes)
+    {
+        if (entry.second == objectType)
+        {
+            outTableName = entry.first;
+            return true;
+        }
+    }
+    return false;
+}
+
 inline bool resolveChildChain(const std::string &name,
                               std::string &outBase,
                               std::vector<std::string> &outExclude)
