@@ -173,12 +173,13 @@ TableDataService::getPage(const std::string &tableName,
                     const auto it = globalIdsByLocal.find(localId);
                     if (it != globalIdsByLocal.end())
                     {
-                        obj[name] = Json::Value(static_cast<Json::Int64>(it->second));
+                        obj[name] = fieldToJson(field, type);
+                        obj["global_id"] = Json::Value(static_cast<Json::Int64>(it->second));
                     }
                     else
                     {
-                        obj[name] = fieldToJson(field, type);
-                        LOG_WARNING("GlobalIdService: missing global_id for local id " + std::to_string(localId));
+                        LOG_ERROR("GlobalIdService: missing global_id for local id " + std::to_string(localId));
+                        throw std::runtime_error("missing global_id for local id " + std::to_string(localId));
                     }
                     continue;
                 }
