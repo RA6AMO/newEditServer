@@ -84,7 +84,7 @@ drogon::Task<drogon::HttpResponsePtr> RowFindByIdController::findById(drogon::Ht
         const auto lookup = co_await service.getByGlobalId(globalId);
         if (!lookup.found)
         {
-            co_return makeSuccessResponse(globalId, false, "");
+            co_return makeSuccessResponse(globalId, false, 0);
         }
 
         std::string tableName;
@@ -94,7 +94,14 @@ drogon::Task<drogon::HttpResponsePtr> RowFindByIdController::findById(drogon::Ht
             co_return makeErrorResponse("internal", "Unknown object type mapping", k500InternalServerError);
         }
 
-        co_return makeSuccessResponse(globalId, true, tableName);
+        int nodeId = 0;
+        if (!tryGetTableIdByName(tableName, nodeId))
+        {
+            Logger::instance().error("RowFindByIdController: table is not mapped to nodeId: " + tableName);
+            co_return makeErrorResponse("internal", "Unknown table to nodeId mapping", k500InternalServerError);
+        }
+
+        co_return makeSuccessResponse(globalId, true, nodeId);
     }
     catch (const std::exception &e)
     {
@@ -105,7 +112,7 @@ drogon::Task<drogon::HttpResponsePtr> RowFindByIdController::findById(drogon::Ht
 
 drogon::HttpResponsePtr RowFindByIdController::makeSuccessResponse(int64_t globalId,
                                                                    bool exists,
-                                                                   const std::string &tableName)
+                                                                   int nodeId)
 {
     Json::Value root;
     root["ok"] = true;
@@ -113,7 +120,7 @@ drogon::HttpResponsePtr RowFindByIdController::makeSuccessResponse(int64_t globa
     root["data"]["exists"] = exists;
     if (exists)
     {
-        root["data"]["table"] = tableName;
+        root["data"]["nodeId"] = nodeId;
     }
     return makeJsonResponse(root, drogon::k200OK);
 }

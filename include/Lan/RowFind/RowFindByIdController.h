@@ -23,7 +23,7 @@ public:
 private:
     static drogon::HttpResponsePtr makeSuccessResponse(int64_t globalId,
                                                        bool exists,
-                                                       const std::string &tableName);
+                                                       int nodeId);
     static drogon::HttpResponsePtr makeErrorResponse(const std::string &code,
                                                      const std::string &message,
                                                      drogon::HttpStatusCode status);
