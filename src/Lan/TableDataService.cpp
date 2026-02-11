@@ -63,7 +63,9 @@ drogon::Task<TableDataService::PageResult>
 TableDataService::getPage(const std::string &tableName,
                           const Json::Value &filters,
                           int offset,
-                          int limit) const
+                          int limit,
+                          const std::string &sortBy,
+                          const std::string &sortDir) const
 {
     using namespace drogon;
     using namespace drogon::orm;
@@ -101,6 +103,11 @@ TableDataService::getPage(const std::string &tableName,
             allowedColumns.insert(c["name"].asString());
     }
 
+    if (allowedColumns.find(sortBy) == allowedColumns.end())
+        throw BadRequestError("sortBy not allowed");
+    if (sortDir != "asc" && sortDir != "desc")
+        throw BadRequestError("invalid sortDir");
+
     // WHERE
     std::string whereSql;
     if (!filters.isNull() && filters.isArray() && !filters.empty())
@@ -132,7 +139,8 @@ TableDataService::getPage(const std::string &tableName,
     try
     {
         out.total = co_await repo_->countRows(schema_, baseTable, whereSql);
-        auto result = co_await repo_->selectPage(schema_, baseTable, whereSql, out.offset, out.limit);
+        auto result =
+            co_await repo_->selectPage(schema_, baseTable, whereSql, out.offset, out.limit, sortBy, sortDir);
 
         std::vector<int64_t> localIds;
         localIds.reserve(result.size());

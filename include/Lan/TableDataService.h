@@ -25,7 +25,9 @@ public:
     drogon::Task<PageResult> getPage(const std::string &tableName,
                                      const Json::Value &filters,
                                      int offset,
-                                     int limit) const;
+                                     int limit,
+                                     const std::string &sortBy,
+                                     const std::string &sortDir) const;
 
     // Заготовка под будущее (не используем сейчас).
     drogon::Task<Json::Value> getById(const std::string &tableName, int64_t id) const;

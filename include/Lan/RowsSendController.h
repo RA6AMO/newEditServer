@@ -8,7 +8,7 @@
 #include <json/json.h>
 
 /// Controller слой для выдачи данных таблиц
-/// GET /table/data/get?nodeId=...&offset=...&limit=...&filters=...
+/// GET /table/data/get?nodeId=...&offset=...&limit=...&sortBy=...&sortDir=...&filters=...
 class RowsSendController : public drogon::HttpController<RowsSendController>
 {
 public:

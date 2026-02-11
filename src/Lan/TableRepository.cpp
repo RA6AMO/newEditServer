@@ -1,6 +1,7 @@
 #include "Lan/TableRepository.h"
 
 #include <sstream>
+#include <stdexcept>
 
 namespace
 {
@@ -44,18 +45,29 @@ drogon::Task<drogon::orm::Result> TableRepository::selectPage(const std::string 
                                                               const std::string &tableName,
                                                               const std::string &whereSql,
                                                               int offset,
-                                                              int limit) const
+                                                              int limit,
+                                                              const std::string &sortBy,
+                                                              const std::string &sortDir) const
 {
     using namespace drogon;
     using namespace drogon::orm;
 
     auto dbClient = app().getDbClient(dbClientName_);
+    const std::string dirSql =
+        (sortDir == "asc") ? "ASC" : (sortDir == "desc") ? "DESC" : "";
+    if (dirSql.empty())
+        throw std::invalid_argument("invalid sortDir");
+
     std::ostringstream sql;
     sql << "SELECT * FROM " << quoteIdent(schema) << "." << quoteIdent(tableName) << " ";
     if (!whereSql.empty())
         sql << whereSql << " ";
-    sql << "ORDER BY " << quoteIdent("id") << " ASC "
-        << "LIMIT " << limit << " OFFSET " << offset;
+    sql << "ORDER BY " << quoteIdent(sortBy) << " " << dirSql;
+    if (sortBy != "id")
+    {
+        sql << ", " << quoteIdent("id") << " " << dirSql;
+    }
+    sql << " LIMIT " << limit << " OFFSET " << offset;
 
     auto rows = co_await dbClient->execSqlCoro(sql.str());
     co_return rows;

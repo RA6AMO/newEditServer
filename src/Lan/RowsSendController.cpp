@@ -146,6 +146,15 @@ bool parseIntStrict(const std::string &s, int &out)
     }
 }
 
+std::string toLowerAscii(std::string s)
+{
+    for (char &c : s)
+    {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return s;
+}
+
 drogon::HttpResponsePtr badRequest(const std::string &message, const Json::Value &details = Json::nullValue)
 {
     return makeJsonResponse(makeErrorObj("bad_request", message, details), drogon::k400BadRequest);
@@ -222,6 +231,32 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
         }
         if (limit < 0)
             limit = 0;
+    }
+
+    // 4.1) sortBy/sortDir (опционально)
+    std::string sortBy = req->getParameter("sortBy");
+    if (sortBy.empty())
+    {
+        sortBy = "id";
+    }
+    if (!isDbIdentifierSafe(sortBy))
+    {
+        Json::Value details;
+        details["sortBy"] = sortBy;
+        co_return badRequest("invalid sortBy query parameter", details);
+    }
+
+    std::string sortDir = req->getParameter("sortDir");
+    if (sortDir.empty())
+    {
+        sortDir = "asc";
+    }
+    sortDir = toLowerAscii(sortDir);
+    if (sortDir != "asc" && sortDir != "desc")
+    {
+        Json::Value details;
+        details["sortDir"] = sortDir;
+        co_return badRequest("invalid sortDir query parameter", details);
     }
 
     std::string tableName;
@@ -388,7 +423,7 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
     try
     {
         TableDataService service;
-        auto page = co_await service.getPage(tableName, filters, offset, limit);
+        auto page = co_await service.getPage(tableName, filters, offset, limit, sortBy, sortDir);
 
         Json::Value root;
         root["ok"] = true;
@@ -399,8 +434,8 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
         root["data"]["limit"] = page.limit;
         root["data"]["returned"] = static_cast<Json::UInt>(page.rows.size());
         root["data"]["rows"] = std::move(page.rows);
-        root["data"]["sort"]["by"] = "id";
-        root["data"]["sort"]["dir"] = "asc";
+        root["data"]["sort"]["by"] = sortBy;
+        root["data"]["sort"]["dir"] = sortDir;
 
         co_return makeJsonResponse(root, k200OK);
     }

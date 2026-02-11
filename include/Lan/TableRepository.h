@@ -24,7 +24,9 @@ public:
                                                  const std::string &tableName,
                                                  const std::string &whereSql,
                                                  int offset,
-                                                 int limit) const;
+                                                 int limit,
+                                                 const std::string &sortBy,
+                                                 const std::string &sortDir) const;
 
     // Заготовка под будущее: получить одну строку по id.
     drogon::Task<drogon::orm::Result> selectById(const std::string &schema,

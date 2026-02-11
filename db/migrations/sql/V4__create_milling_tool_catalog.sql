@@ -5,6 +5,8 @@ CREATE TABLE IF NOT EXISTS public.milling_tool_catalog (
     global_id BIGINT NOT NULL,
     -- name: человекочитаемое наименование инструмента (например: "Фреза концевая сферическая D12 R6")
     name TEXT NULL,
+    -- cutting_materials: материалы, которые режет инструмент (например: "сталь, алюминий, титан")
+    cutting_materials TEXT NULL,
 
     -- reference ids: ссылки на локальные справочники (FOREIGN KEY можно добавить позже)
     -- child_type_id: идентификатор дочерней "логической" таблицы
@@ -66,6 +68,17 @@ CREATE TABLE IF NOT EXISTS public.milling_tool_catalog (
 CREATE INDEX IF NOT EXISTS idx_milling_tool_catalog_name
     ON public.milling_tool_catalog (name);
 
+CREATE INDEX IF NOT EXISTS idx_milling_tool_catalog_cutting_materials
+    ON public.milling_tool_catalog (cutting_materials);
+
+-- FTS по name: двуязычная токенизация для русских и английских терминов
+CREATE INDEX IF NOT EXISTS idx_milling_tool_catalog_name_fts
+    ON public.milling_tool_catalog
+    USING GIN (
+      (to_tsvector('russian', coalesce(name, '')) ||
+       to_tsvector('english', coalesce(name, '')))
+    );
+
 CREATE INDEX IF NOT EXISTS idx_milling_tool_catalog_child_type_id
     ON public.milling_tool_catalog (child_type_id);
 
@@ -74,6 +87,16 @@ CREATE INDEX IF NOT EXISTS idx_milling_tool_catalog_brand_id
 
 CREATE INDEX IF NOT EXISTS idx_milling_tool_catalog_soft_delete
     ON public.milling_tool_catalog (is_deleted, deleted_at);
+
+-- Проверка использования индексов (выполнять вручную при валидации миграции):
+-- EXPLAIN SELECT * FROM public.milling_tool_catalog WHERE name = 'Фреза концевая D12';
+-- EXPLAIN SELECT * FROM public.milling_tool_catalog WHERE cutting_materials = 'сталь, алюминий';
+-- EXPLAIN SELECT * FROM public.milling_tool_catalog
+--   WHERE (to_tsvector('russian', coalesce(name, '')) || to_tsvector('english', coalesce(name, '')))
+--         @@ plainto_tsquery('russian', 'фреза');
+-- EXPLAIN SELECT * FROM public.milling_tool_catalog
+--   WHERE (to_tsvector('russian', coalesce(name, '')) || to_tsvector('english', coalesce(name, '')))
+--         @@ plainto_tsquery('english', 'endmill');
 
 -- Sync-триггеры: автоматическая синхронизация с global_object_registry
 CREATE OR REPLACE FUNCTION public.sync_milling_tool_catalog_to_registry()
