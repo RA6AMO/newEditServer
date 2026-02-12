@@ -383,8 +383,10 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
             }
 
             // Семантика:
-            // - equals: WHERE col = v1 (v1 обязателен)
-            // - range:  WHERE col >= v1 / col <= v2 (обязателен хотя бы один)
+            // - equals:   WHERE col = v1 (v1 обязателен)
+            // - range:    WHERE col >= v1 / col <= v2 (обязателен хотя бы один)
+            // - in:       v1 обязателен для nullMode=any, должен быть массивом строк (может быть пустым -> no-op)
+            // - contains: v1 обязателен для nullMode=any, должен быть строкой
             // Здесь мы только валидируем форму, SQL будет строить Service.
             if (op == "equals")
             {
@@ -407,6 +409,41 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
                     Json::Value details;
                     details["index"] = i;
                     co_return badRequest("range filter requires v1 and/or v2", details);
+                }
+            }
+            else if (op == "in")
+            {
+                if (nullMode == "any")
+                {
+                    if (!f.isMember("v1") || !f["v1"].isArray())
+                    {
+                        Json::Value details;
+                        details["index"] = i;
+                        co_return badRequest("in filter requires v1 array", details);
+                    }
+                    const Json::Value &v1 = f["v1"];
+                    for (Json::ArrayIndex j = 0; j < v1.size(); ++j)
+                    {
+                        if (!v1[j].isString())
+                        {
+                            Json::Value details;
+                            details["index"] = i;
+                            details["valueIndex"] = j;
+                            co_return badRequest("in filter v1 must contain only strings", details);
+                        }
+                    }
+                }
+            }
+            else if (op == "contains")
+            {
+                if (nullMode == "any")
+                {
+                    if (!f.isMember("v1") || !f["v1"].isString())
+                    {
+                        Json::Value details;
+                        details["index"] = i;
+                        co_return badRequest("contains filter requires v1 string", details);
+                    }
                 }
             }
             else

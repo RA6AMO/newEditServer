@@ -2,6 +2,7 @@
 
 #include "Lan/ServiceErrors.h"
 
+#include <cctype>
 #include <cmath>
 #include <locale>
 #include <sstream>
@@ -31,8 +32,11 @@ std::string quoteIdent(const std::string &ident)
 enum class FilterType
 {
     Integer = 0,
+    // Исторически string на клиенте = 1 (TableColumnType::String).
+    // Поддерживаем также 4 для совместимости с новым контрактом.
     Double = 2,
-    Boolean = 3
+    Boolean = 3,
+    String = 4
 };
 
 FilterType parseFilterType(const Json::Value &t)
@@ -46,7 +50,24 @@ FilterType parseFilterType(const Json::Value &t)
         return FilterType::Double;
     if (v == 3)
         return FilterType::Boolean;
+    if (v == 1)
+        return FilterType::String;
+    if (v == 4)
+        return FilterType::String;
     throw BadRequestError("unsupported filter type");
+}
+
+std::string trimAscii(std::string s)
+{
+    size_t left = 0;
+    while (left < s.size() && std::isspace(static_cast<unsigned char>(s[left])))
+        ++left;
+
+    size_t right = s.size();
+    while (right > left && std::isspace(static_cast<unsigned char>(s[right - 1])))
+        --right;
+
+    return s.substr(left, right - left);
 }
 
 std::string toSqlLiteralInteger(const Json::Value &v)
@@ -118,6 +139,26 @@ std::string toSqlLiteralDouble(const Json::Value &v)
     return oss.str();
 }
 
+std::string toSqlLiteralString(const Json::Value &v)
+{
+    if (!v.isString())
+        throw BadRequestError("invalid string literal");
+
+    const std::string s = v.asString();
+    std::string out;
+    out.reserve(s.size() + 2);
+    out.push_back('\'');
+    for (char c : s)
+    {
+        if (c == '\'')
+            out += "''";
+        else
+            out.push_back(c);
+    }
+    out.push_back('\'');
+    return out;
+}
+
 std::string toSqlLiteralByType(FilterType type, const Json::Value &v)
 {
     switch (type)
@@ -128,6 +169,8 @@ std::string toSqlLiteralByType(FilterType type, const Json::Value &v)
         return toSqlLiteralDouble(v);
     case FilterType::Boolean:
         return toSqlLiteralBoolean(v);
+    case FilterType::String:
+        return toSqlLiteralString(v);
     }
     throw BadRequestError("unsupported filter type");
 }
@@ -214,6 +257,61 @@ std::string TableQueryBuilder::buildWhere(const Json::Value &filters,
                 const std::string lit2 = toSqlLiteralByType(type, f["v2"]);
                 clauses.push_back(colSql + " <= " + lit2);
             }
+            continue;
+        }
+        if (op == "contains")
+        {
+            if (!f.isMember("v1") || !f["v1"].isString())
+                throw BadRequestError("contains requires v1 string");
+            const std::string raw = f["v1"].asString();
+            const std::string lit = toSqlLiteralString(Json::Value("%" + raw + "%"));
+            clauses.push_back(colSql + " ILIKE " + lit);
+            continue;
+        }
+        if (op == "in")
+        {
+            if (!f.isMember("v1") || !f["v1"].isArray())
+                throw BadRequestError("in requires v1 array");
+
+            const Json::Value &arr = f["v1"];
+            if (arr.empty())
+            {
+                // Пустой список значений у "in" = no-op по договорённости с клиентом.
+                continue;
+            }
+
+            std::vector<std::string> rhsExpr;
+            rhsExpr.reserve(arr.size());
+            for (Json::ArrayIndex j = 0; j < arr.size(); ++j)
+            {
+                if (!arr[j].isString())
+                    throw BadRequestError("in v1 must contain only strings");
+                const std::string trimmed = trimAscii(arr[j].asString());
+                if (trimmed.empty())
+                    continue;
+                const std::string lit = toSqlLiteralString(Json::Value(trimmed));
+                rhsExpr.push_back("lower(" + lit + ")");
+            }
+
+            if (rhsExpr.empty())
+            {
+                // Массив был непустой, но состоял из пустых/пробельных элементов -> no-op.
+                continue;
+            }
+
+            std::ostringstream rhs;
+            for (size_t j = 0; j < rhsExpr.size(); ++j)
+            {
+                if (j)
+                    rhs << ", ";
+                rhs << rhsExpr[j];
+            }
+
+            std::ostringstream clause;
+            clause << "(SELECT COALESCE(array_agg(lower(btrim(tok))), ARRAY[]::text[]) "
+                   << "FROM unnest(string_to_array(" << colSql << ", ',')) AS tok "
+                   << "WHERE btrim(tok) <> '') @> ARRAY[" << rhs.str() << "]::text[]";
+            clauses.push_back(clause.str());
             continue;
         }
 
