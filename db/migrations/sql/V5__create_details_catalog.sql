@@ -1,7 +1,7 @@
 -- V5: базовая карточка детали.
 -- Взаимодействие:
 -- - Использует public.global_object_registry из V3 (FK по global_id + sync-триггер).
--- - Поля image_preview и detail_drawings_count заполняются/поддерживаются в V6 и V7.
+-- - Поля image_preview и blueprint_details_count заполняются/поддерживаются в V6 и V7.
 CREATE TABLE IF NOT EXISTS public.details_catalog (
     -- id: первичный ключ детали
     id BIGSERIAL PRIMARY KEY,
@@ -32,8 +32,8 @@ CREATE TABLE IF NOT EXISTS public.details_catalog (
     -- image_preview: ID главного изображения в public.detail_images (FK добавляется в V6)
     image_preview BIGINT NULL,
 
-    -- detail_drawings_count: количество чертежей детали (поддерживается триггером из V7)
-    detail_drawings_count BIGINT NULL DEFAULT 0,
+    -- blueprint_details_count: количество blueprint-записей детали (поддерживается триггером из V7)
+    blueprint_details_count BIGINT NULL DEFAULT 0,
 
     -- soft delete
     is_deleted BOOLEAN NOT NULL DEFAULT false,
@@ -56,8 +56,8 @@ CREATE TABLE IF NOT EXISTS public.details_catalog (
       CHECK (width_mm IS NULL OR width_mm >= 0),
     CONSTRAINT details_catalog_height_nonnegative_chk
       CHECK (height_mm IS NULL OR height_mm >= 0),
-    CONSTRAINT details_catalog_drawings_count_nonnegative_chk
-      CHECK (detail_drawings_count IS NULL OR detail_drawings_count >= 0)
+    CONSTRAINT details_catalog_blueprint_count_nonnegative_chk
+      CHECK (blueprint_details_count IS NULL OR blueprint_details_count >= 0)
 );
 
 CREATE INDEX IF NOT EXISTS idx_details_catalog_part_number

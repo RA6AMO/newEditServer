@@ -24,9 +24,7 @@ CREATE TABLE IF NOT EXISTS public.detail_images (
     small_mime_type TEXT NULL,
     small_size_bytes BIGINT NULL,
 
-    -- метаданные для ImageWithLink (опционально)
-    link_name TEXT NULL,
-    link_url TEXT NULL,
+
 
     -- soft delete
     is_deleted BOOLEAN NOT NULL DEFAULT false,

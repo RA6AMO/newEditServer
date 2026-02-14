@@ -1,17 +1,20 @@
--- V7: чертежи деталей (1:N) и кэш-счетчик количества чертежей.
+-- V7: blueprint-данные деталей (1:N) и кэш-счетчик количества blueprint-записей.
 -- Взаимодействие:
 -- - Требует public.details_catalog из V5.
--- - Поддерживает details_catalog.detail_drawings_count через триггер при INSERT/UPDATE/DELETE.
-CREATE TABLE IF NOT EXISTS public.detail_drawings (
-    -- id: первичный ключ чертежа
+-- - Использует public.global_object_registry из V3 (global_id + sync-триггер).
+-- - Поддерживает details_catalog.blueprint_details_count через триггер при INSERT/UPDATE/DELETE.
+CREATE TABLE IF NOT EXISTS public.blueprint_details (
+    -- id: первичный ключ blueprint-записи
     id BIGSERIAL PRIMARY KEY,
+    -- global_id: глобальный идентификатор записи из реестра
+    global_id BIGINT NOT NULL,
 
     -- detail_id: ссылка на деталь
     detail_id BIGINT NOT NULL REFERENCES public.details_catalog(id) ON DELETE CASCADE,
 
-    -- базовая идентификация чертежа
-    drawing_code TEXT NULL,
-    drawing_name TEXT NULL,
+    -- базовая идентификация blueprint-записи
+    blueprint_code TEXT NULL,
+    blueprint_name TEXT NULL,
     revision TEXT NOT NULL,
     version_num INTEGER NOT NULL DEFAULT 1,
     status TEXT NOT NULL DEFAULT 'draft',
@@ -37,46 +40,94 @@ CREATE TABLE IF NOT EXISTS public.detail_drawings (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 
-    CONSTRAINT detail_drawings_version_positive_chk
+    CONSTRAINT blueprint_details_global_id_uniq UNIQUE (global_id),
+    CONSTRAINT blueprint_details_global_id_fk
+      FOREIGN KEY (global_id)
+      REFERENCES public.global_object_registry(global_id),
+    CONSTRAINT blueprint_details_version_positive_chk
       CHECK (version_num > 0),
-    CONSTRAINT detail_drawings_file_size_nonnegative_chk
+    CONSTRAINT blueprint_details_file_size_nonnegative_chk
       CHECK (size_bytes IS NULL OR size_bytes >= 0),
-    CONSTRAINT detail_drawings_dates_chk
+    CONSTRAINT blueprint_details_dates_chk
       CHECK (effective_to IS NULL OR effective_from IS NULL OR effective_to > effective_from)
 );
 
-CREATE INDEX IF NOT EXISTS idx_detail_drawings_detail_id
-    ON public.detail_drawings (detail_id);
+CREATE INDEX IF NOT EXISTS idx_blueprint_details_detail_id
+    ON public.blueprint_details (detail_id);
 
-CREATE INDEX IF NOT EXISTS idx_detail_drawings_detail_status
-    ON public.detail_drawings (detail_id, status);
+CREATE INDEX IF NOT EXISTS idx_blueprint_details_detail_status
+    ON public.blueprint_details (detail_id, status);
 
-CREATE INDEX IF NOT EXISTS idx_detail_drawings_soft_delete
-    ON public.detail_drawings (is_deleted, deleted_at);
+CREATE INDEX IF NOT EXISTS idx_blueprint_details_soft_delete
+    ON public.blueprint_details (is_deleted, deleted_at);
 
--- Trigger function: sync_detail_drawings_count
+-- Trigger function: sync_blueprint_details_to_registry
+-- Что делает:
+-- - BEFORE INSERT: гарантирует наличие записи в global_object_registry для
+--   object_type='blueprint_detail' и записывает полученный global_id в NEW.global_id.
+-- - BEFORE DELETE: удаляет запись из global_object_registry для удаляемой blueprint-записи.
+CREATE OR REPLACE FUNCTION public.sync_blueprint_details_to_registry()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF (TG_OP = 'INSERT') THEN
+    IF (NEW.id IS NULL) THEN
+      NEW.id := nextval('public.blueprint_details_id_seq');
+    END IF;
+
+    IF (NEW.global_id IS NULL) THEN
+      INSERT INTO public.global_object_registry (object_type, object_id)
+      VALUES ('blueprint_detail', NEW.id)
+      RETURNING global_id INTO NEW.global_id;
+    ELSE
+      INSERT INTO public.global_object_registry (global_id, object_type, object_id)
+      VALUES (NEW.global_id, 'blueprint_detail', NEW.id)
+      RETURNING global_id INTO NEW.global_id;
+    END IF;
+
+    RETURN NEW;
+  END IF;
+
+  IF (TG_OP = 'DELETE') THEN
+    DELETE FROM public.global_object_registry
+     WHERE object_type = 'blueprint_detail'
+       AND object_id = OLD.id;
+    RETURN OLD;
+  END IF;
+
+  RETURN NULL;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_sync_blueprint_details_to_registry ON public.blueprint_details;
+
+CREATE TRIGGER trg_sync_blueprint_details_to_registry
+BEFORE INSERT OR DELETE ON public.blueprint_details
+FOR EACH ROW
+EXECUTE FUNCTION public.sync_blueprint_details_to_registry();
+
+-- Trigger function: sync_blueprint_details_count
 -- Что делает:
 -- - AFTER INSERT:
 --   пересчитывает и записывает актуальное количество НЕ удаленных (is_deleted=false)
---   чертежей для NEW.detail_id в details_catalog.detail_drawings_count.
+--   blueprint-записей для NEW.detail_id в details_catalog.blueprint_details_count.
 -- - AFTER UPDATE:
---   если чертеж перенесли на другую деталь (detail_id изменился), пересчитывает счетчик
---   и для OLD.detail_id, и для NEW.detail_id.
+--   если blueprint-запись перенесли на другую деталь (detail_id изменился), пересчитывает
+--   счетчик и для OLD.detail_id, и для NEW.detail_id.
 --   В остальных случаях пересчитывает счетчик для NEW.detail_id.
 -- - AFTER DELETE:
 --   пересчитывает счетчик для OLD.detail_id.
--- Зачем нужен:
--- - Поддерживает кэш-поле detail_drawings_count без ручной логики на уровне приложения.
-CREATE OR REPLACE FUNCTION public.sync_detail_drawings_count()
+CREATE OR REPLACE FUNCTION public.sync_blueprint_details_count()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 BEGIN
   IF (TG_OP = 'INSERT') THEN
     UPDATE public.details_catalog d
-       SET detail_drawings_count = (
+       SET blueprint_details_count = (
          SELECT COUNT(*)::BIGINT
-           FROM public.detail_drawings x
+           FROM public.blueprint_details x
           WHERE x.detail_id = NEW.detail_id
             AND x.is_deleted = false
        )
@@ -87,9 +138,9 @@ BEGIN
   IF (TG_OP = 'UPDATE') THEN
     IF (NEW.detail_id <> OLD.detail_id) THEN
       UPDATE public.details_catalog d
-         SET detail_drawings_count = (
+         SET blueprint_details_count = (
            SELECT COUNT(*)::BIGINT
-             FROM public.detail_drawings x
+             FROM public.blueprint_details x
             WHERE x.detail_id = OLD.detail_id
               AND x.is_deleted = false
          )
@@ -97,9 +148,9 @@ BEGIN
     END IF;
 
     UPDATE public.details_catalog d
-       SET detail_drawings_count = (
+       SET blueprint_details_count = (
          SELECT COUNT(*)::BIGINT
-           FROM public.detail_drawings x
+           FROM public.blueprint_details x
           WHERE x.detail_id = NEW.detail_id
             AND x.is_deleted = false
        )
@@ -110,9 +161,9 @@ BEGIN
 
   IF (TG_OP = 'DELETE') THEN
     UPDATE public.details_catalog d
-       SET detail_drawings_count = (
+       SET blueprint_details_count = (
          SELECT COUNT(*)::BIGINT
-           FROM public.detail_drawings x
+           FROM public.blueprint_details x
           WHERE x.detail_id = OLD.detail_id
             AND x.is_deleted = false
        )
@@ -124,14 +175,9 @@ BEGIN
 END;
 $$;
 
-DROP TRIGGER IF EXISTS trg_sync_detail_drawings_count ON public.detail_drawings;
+DROP TRIGGER IF EXISTS trg_sync_blueprint_details_count ON public.blueprint_details;
 
--- Trigger: trg_sync_detail_drawings_count
--- Точка срабатывания: AFTER INSERT OR UPDATE OR DELETE ON public.detail_drawings
--- Назначение:
--- - После любого изменения в detail_drawings синхронизирует кэш-счетчик
---   details_catalog.detail_drawings_count.
-CREATE TRIGGER trg_sync_detail_drawings_count
-AFTER INSERT OR UPDATE OR DELETE ON public.detail_drawings
+CREATE TRIGGER trg_sync_blueprint_details_count
+AFTER INSERT OR UPDATE OR DELETE ON public.blueprint_details
 FOR EACH ROW
-EXECUTE FUNCTION public.sync_detail_drawings_count();
+EXECUTE FUNCTION public.sync_blueprint_details_count();
