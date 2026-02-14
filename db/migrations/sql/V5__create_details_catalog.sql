@@ -2,6 +2,7 @@
 -- Взаимодействие:
 -- - Использует public.global_object_registry из V3 (FK по global_id + sync-триггер).
 -- - Поля image_preview и blueprint_details_count заполняются/поддерживаются в V6 и V7.
+-- - Поле tech_process_count заполняется/поддерживается в V8.
 CREATE TABLE IF NOT EXISTS public.details_catalog (
     -- id: первичный ключ детали
     id BIGSERIAL PRIMARY KEY,
@@ -19,7 +20,6 @@ CREATE TABLE IF NOT EXISTS public.details_catalog (
     width_mm NUMERIC(12, 3) NULL,
     height_mm NUMERIC(12, 3) NULL,
     blank_type TEXT NULL,
-    blank_material TEXT NULL,
     material TEXT NULL,
     surface_treatment TEXT NULL,
     hardness TEXT NULL,
@@ -34,6 +34,8 @@ CREATE TABLE IF NOT EXISTS public.details_catalog (
 
     -- blueprint_details_count: количество blueprint-записей детали (поддерживается триггером из V7)
     blueprint_details_count BIGINT NULL DEFAULT 0,
+    -- tech_process_count: количество не удаленных техпроцессов детали (поддерживается триггером из V8)
+    tech_process_count BIGINT NULL DEFAULT 0,
 
     -- soft delete
     is_deleted BOOLEAN NOT NULL DEFAULT false,
@@ -57,7 +59,9 @@ CREATE TABLE IF NOT EXISTS public.details_catalog (
     CONSTRAINT details_catalog_height_nonnegative_chk
       CHECK (height_mm IS NULL OR height_mm >= 0),
     CONSTRAINT details_catalog_blueprint_count_nonnegative_chk
-      CHECK (blueprint_details_count IS NULL OR blueprint_details_count >= 0)
+      CHECK (blueprint_details_count IS NULL OR blueprint_details_count >= 0),
+    CONSTRAINT details_catalog_tech_process_count_nonnegative_chk
+      CHECK (tech_process_count IS NULL OR tech_process_count >= 0)
 );
 
 CREATE INDEX IF NOT EXISTS idx_details_catalog_part_number

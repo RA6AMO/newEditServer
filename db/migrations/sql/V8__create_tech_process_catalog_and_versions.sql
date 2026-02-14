@@ -100,6 +100,89 @@ BEFORE INSERT OR DELETE ON public.tech_process_catalog
 FOR EACH ROW
 EXECUTE FUNCTION public.sync_tech_process_catalog_to_registry();
 
+-- Trigger function: sync_tech_process_count
+-- Что делает:
+-- - AFTER INSERT:
+--   пересчитывает и записывает актуальное количество НЕ удаленных (is_deleted=false)
+--   техпроцессов для NEW.detail_id в details_catalog.tech_process_count.
+-- - AFTER UPDATE:
+--   если техпроцесс перенесли на другую деталь (detail_id изменился), пересчитывает
+--   счетчик и для OLD.detail_id, и для NEW.detail_id.
+--   В остальных случаях пересчитывает счетчик для NEW.detail_id
+--   (включая смену is_deleted/status).
+-- - AFTER DELETE:
+--   пересчитывает счетчик для OLD.detail_id.
+-- Зачем нужен:
+-- - Поддерживает кэш-поле tech_process_count без ручной логики на уровне приложения.
+CREATE OR REPLACE FUNCTION public.sync_tech_process_count()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF (TG_OP = 'INSERT') THEN
+    UPDATE public.details_catalog d
+       SET tech_process_count = (
+         SELECT COUNT(*)::BIGINT
+           FROM public.tech_process_catalog x
+          WHERE x.detail_id = NEW.detail_id
+            AND x.is_deleted = false
+       )
+     WHERE d.id = NEW.detail_id;
+    RETURN NEW;
+  END IF;
+
+  IF (TG_OP = 'UPDATE') THEN
+    IF (NEW.detail_id <> OLD.detail_id) THEN
+      UPDATE public.details_catalog d
+         SET tech_process_count = (
+           SELECT COUNT(*)::BIGINT
+             FROM public.tech_process_catalog x
+            WHERE x.detail_id = OLD.detail_id
+              AND x.is_deleted = false
+         )
+       WHERE d.id = OLD.detail_id;
+    END IF;
+
+    UPDATE public.details_catalog d
+       SET tech_process_count = (
+         SELECT COUNT(*)::BIGINT
+           FROM public.tech_process_catalog x
+          WHERE x.detail_id = NEW.detail_id
+            AND x.is_deleted = false
+       )
+     WHERE d.id = NEW.detail_id;
+
+    RETURN NEW;
+  END IF;
+
+  IF (TG_OP = 'DELETE') THEN
+    UPDATE public.details_catalog d
+       SET tech_process_count = (
+         SELECT COUNT(*)::BIGINT
+           FROM public.tech_process_catalog x
+          WHERE x.detail_id = OLD.detail_id
+            AND x.is_deleted = false
+       )
+     WHERE d.id = OLD.detail_id;
+    RETURN OLD;
+  END IF;
+
+  RETURN NULL;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_sync_tech_process_count ON public.tech_process_catalog;
+
+-- Trigger: trg_sync_tech_process_count
+-- Точка срабатывания: AFTER INSERT OR UPDATE OR DELETE ON public.tech_process_catalog
+-- Назначение:
+-- - После любого изменения в tech_process_catalog синхронизирует кэш-счетчик
+--   details_catalog.tech_process_count (все не удаленные техпроцессы).
+CREATE TRIGGER trg_sync_tech_process_count
+AFTER INSERT OR UPDATE OR DELETE ON public.tech_process_catalog
+FOR EACH ROW
+EXECUTE FUNCTION public.sync_tech_process_count();
+
 CREATE TABLE IF NOT EXISTS public.tech_process_versions (
     -- id: первичный ключ версии
     id BIGSERIAL PRIMARY KEY,
