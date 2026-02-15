@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS public.blueprint_details (
     blueprint_name TEXT NULL,
     revision TEXT NOT NULL,
     version_num INTEGER NOT NULL DEFAULT 1,
-    status TEXT NOT NULL DEFAULT 'draft',
+    status TEXT NOT NULL DEFAULT 'черновик',
 
     -- ссылка на файл в MinIO
     bucket TEXT NOT NULL,
@@ -29,7 +29,6 @@ CREATE TABLE IF NOT EXISTS public.blueprint_details (
     -- даты действия и пояснения
     effective_from TIMESTAMPTZ NULL,
     effective_to TIMESTAMPTZ NULL,
-    change_reason TEXT NULL,
     notes TEXT NULL,
 
     -- soft delete

@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS public.tech_process_catalog (
     process_code TEXT NOT NULL,
     name TEXT NOT NULL,
     process_kind TEXT NOT NULL DEFAULT 'main',
-    status TEXT NOT NULL DEFAULT 'draft',
+    status TEXT NOT NULL DEFAULT 'черновик',
     notes TEXT NULL,
 
     -- ссылка на текущую версию (FK добавляется после создания таблицы версий)
@@ -193,7 +193,7 @@ CREATE TABLE IF NOT EXISTS public.tech_process_versions (
     -- версия/ревизия и статус
     version_num INTEGER NOT NULL,
     revision TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'draft',
+    status TEXT NOT NULL DEFAULT 'черновик',
 
     -- пояснения по изменению
     change_reason TEXT NULL,
