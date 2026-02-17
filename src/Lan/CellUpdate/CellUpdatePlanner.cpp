@@ -324,7 +324,7 @@ public:
                        rowId,
                        fieldValue,
                        isChild,
-                       childTypeId](const std::shared_ptr<drogon::orm::Transaction> &trans) -> drogon::Task<void> {
+                       childTypeId](const std::shared_ptr<drogon::orm::Transaction> &trans, Json::Value &) -> drogon::Task<void> {
                 if (!isSafeIdentifier(schema) || !isSafeIdentifier(table) || !isSafeIdentifier(dbName))
                 {
                     Json::Value details;
@@ -468,7 +468,7 @@ private:
         DbOp op;
         op.debugName = "upsert_image_slot";
         op.exec = [rowId, dbName, bucket, big, small, objectKeys, imageMeta, sql](
-                      const std::shared_ptr<drogon::orm::Transaction> &trans) -> drogon::Task<void> {
+                      const std::shared_ptr<drogon::orm::Transaction> &trans, Json::Value &) -> drogon::Task<void> {
             std::string bigObjectKey;
             std::string bigMime;
             int64_t bigSize = 0;

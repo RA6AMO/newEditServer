@@ -33,10 +33,6 @@ drogon::HttpResponsePtr makeJsonResponse(const Json::Value &body, drogon::HttpSt
     return resp;
 }
 
-struct BadRequestError : public std::runtime_error
-{
-    using std::runtime_error::runtime_error;
-};
 } // namespace
 
 drogon::Task<drogon::HttpResponsePtr> RowController::addRow(drogon::HttpRequestPtr req)

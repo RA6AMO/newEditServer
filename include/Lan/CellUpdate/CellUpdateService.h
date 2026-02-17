@@ -41,5 +41,6 @@ private:
                                    MinioClient &minioClient,
                                    const RowWritePlan &plan,
                                    const std::unordered_map<std::string, const AttachmentInput *> &attachmentIndex,
-                                   std::vector<UploadedObject> &uploadedObjects);
+                                   std::vector<UploadedObject> &uploadedObjects,
+                                   Json::Value &runtimeExtra);
 };

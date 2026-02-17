@@ -39,6 +39,7 @@ inline const std::unordered_map<std::string, ChildTableSpec> kChildTables = {
 
 inline const std::unordered_map<std::string, std::string> kTableMinioBySlot = {
     {"milling_tool_catalog", "milling_tool_images"},
+    {"details_catalog", "detail_images"},
 };
 
 // Маппинг базовой таблицы -> object_type для global_object_registry.

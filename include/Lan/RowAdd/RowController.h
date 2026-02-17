@@ -16,6 +16,8 @@ class RowController : public drogon::HttpController<RowController>
 public:
     METHOD_LIST_BEGIN
     ADD_METHOD_TO(RowController::addRow, "/row/addRow", drogon::Post);
+    ADD_METHOD_TO(RowController::addBlueprint, "/row/addBlueprint", drogon::Post);
+    ADD_METHOD_TO(RowController::addTechProcess, "/row/addTechProcess", drogon::Post);
     METHOD_LIST_END
 
     /// Парсинг запроса: извлечение JSON payload.
@@ -28,6 +30,8 @@ public:
 
     /// Основной метод обработки создания записи
     drogon::Task<drogon::HttpResponsePtr> addRow(drogon::HttpRequestPtr req);
+    drogon::Task<drogon::HttpResponsePtr> addBlueprint(drogon::HttpRequestPtr req);
+    drogon::Task<drogon::HttpResponsePtr> addTechProcess(drogon::HttpRequestPtr req);
 
 private:
     /// Распарсить запрос и получить payload

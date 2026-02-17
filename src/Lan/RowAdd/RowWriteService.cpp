@@ -53,11 +53,12 @@ drogon::Task<void> RowWriteService::executePlan(
     MinioClient &minioClient,
     const RowWritePlan &plan,
     const std::unordered_map<std::string, const AttachmentInput *> &attachmentIndex,
-    std::vector<UploadedObject> &uploadedObjects)
+    std::vector<UploadedObject> &uploadedObjects,
+    Json::Value &runtimeExtra)
 {
     for (const auto &op : plan.preUploadDbOps)
     {
-        co_await op.exec(trans);
+        co_await op.exec(trans, runtimeExtra);
     }
 
     for (const auto &upload : plan.uploads)
@@ -96,7 +97,7 @@ drogon::Task<void> RowWriteService::executePlan(
 
     for (const auto &op : plan.postUploadDbOps)
     {
-        co_await op.exec(trans);
+        co_await op.exec(trans, runtimeExtra);
     }
 
     co_return;
@@ -164,10 +165,11 @@ drogon::Task<WriteResult> RowWriteService::write(const RowController::ParsedRequ
     const auto attachmentIndex = buildAttachmentIndex(parsed.attachments);
 
     std::vector<UploadedObject> uploadedObjects;
+    Json::Value runtimeExtra(Json::objectValue);
     std::exception_ptr eptr;
     try
     {
-        co_await executePlan(trans, minioClient, plan, attachmentIndex, uploadedObjects);
+        co_await executePlan(trans, minioClient, plan, attachmentIndex, uploadedObjects, runtimeExtra);
     }
     catch (...)
     {
@@ -202,6 +204,13 @@ drogon::Task<WriteResult> RowWriteService::write(const RowController::ParsedRequ
     if (!plan.successExtra.isNull())
     {
         extra["plan"] = plan.successExtra;
+    }
+    if (runtimeExtra.isObject())
+    {
+        for (const auto &name : runtimeExtra.getMemberNames())
+        {
+            extra[name] = runtimeExtra[name];
+        }
     }
     result.extra = extra;
     co_return result;

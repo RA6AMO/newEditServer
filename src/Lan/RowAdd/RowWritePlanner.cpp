@@ -1,4 +1,5 @@
 #include "Lan/RowAdd/RowWritePlanner.h"
+#include "Lan/RowAdd/DetailsCatalogPlanner.h"
 #include "Lan/allTableList.h"
 #include "TableInfoCache.h"
 
@@ -477,7 +478,7 @@ private:
 
         DbOp op;
         op.debugName = "upsert_image_slot";
-        op.exec = [rowId, dbName, bucket, big, small, objectKeys, imageMeta, sql](const std::shared_ptr<drogon::orm::Transaction> &trans) -> drogon::Task<void> {
+        op.exec = [rowId, dbName, bucket, big, small, objectKeys, imageMeta, sql](const std::shared_ptr<drogon::orm::Transaction> &trans, Json::Value &) -> drogon::Task<void> {
             std::string bigObjectKey;
             std::string bigMime;
             int64_t bigSize = 0;
@@ -621,6 +622,10 @@ std::shared_ptr<RowWritePlannerRegistry> createDefaultRowWritePlannerRegistry()
                                     kTableMinioBySlot.at(defaultTableName),
                                     "tool_id",
                                     "public"));
+    registry->registerPlanner("details_catalog",
+                              std::make_shared<DetailsCatalogPlanner>(
+                                  "details_catalog",
+                                  "public"));
     return registry;
 }
 

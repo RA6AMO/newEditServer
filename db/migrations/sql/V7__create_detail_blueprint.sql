@@ -20,8 +20,9 @@ CREATE TABLE IF NOT EXISTS public.blueprint_details (
     status TEXT NOT NULL DEFAULT 'черновик',
 
     -- ссылка на файл в MinIO
-    bucket TEXT NOT NULL,
-    object_key TEXT NOT NULL,
+    -- На этапе bootstrap в /row/addRow файл ещё не загружен, поэтому поля nullable.
+    bucket TEXT NULL,
+    object_key TEXT NULL,
     filename_original TEXT NULL,
     mime_type TEXT NULL,
     size_bytes BIGINT NULL,

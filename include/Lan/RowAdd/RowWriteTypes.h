@@ -32,7 +32,7 @@ struct UploadOp
 struct DbOp
 {
     std::string debugName;
-    std::function<drogon::Task<void>(const std::shared_ptr<drogon::orm::Transaction> &)> exec;
+    std::function<drogon::Task<void>(const std::shared_ptr<drogon::orm::Transaction> &, Json::Value &runtimeExtra)> exec;
 };
 
 struct RowWritePlan
