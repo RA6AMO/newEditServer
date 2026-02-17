@@ -99,6 +99,7 @@ drogon::Task<drogon::HttpResponsePtr> RowController::addBlueprint(drogon::HttpRe
             const auto httpCode = TokenValidator::toHttpCode(tokenStatus);
             const std::string msg = TokenValidator::toError(tokenStatus);
             const std::string code = (httpCode == k401Unauthorized) ? "unauthorized" : "internal";
+            LOG_ERROR(std::string("addBlueprint token validation failed: ") + msg);
             co_return makeJsonResponse(makeErrorObj(code, msg), httpCode);
         }
 
@@ -110,6 +111,7 @@ drogon::Task<drogon::HttpResponsePtr> RowController::addBlueprint(drogon::HttpRe
         drogon::MultiPartParser parser;
         if (parser.parse(req) != 0)
         {
+            LOG_ERROR("addBlueprint parse error: failed to parse multipart body");
             co_return makeErrorResponse("bad_request", "Failed to parse multipart body", k400BadRequest);
         }
         const auto &params = parser.getParameters();
@@ -204,6 +206,7 @@ drogon::Task<drogon::HttpResponsePtr> RowController::addBlueprint(drogon::HttpRe
             details["bucket"] = bucket;
             details["objectKey"] = objectKey;
             details["minioError"] = minio.lastError();
+            LOG_ERROR(std::string("addBlueprint upload failed: bucket=") + bucket + " objectKey=" + objectKey + " error=" + minio.lastError());
             co_return makeJsonResponse(makeErrorObj("storage_error", "Failed to upload blueprint file", details), k500InternalServerError);
         }
         uploaded = true;
@@ -315,6 +318,7 @@ drogon::Task<drogon::HttpResponsePtr> RowController::addTechProcess(drogon::Http
             const auto httpCode = TokenValidator::toHttpCode(tokenStatus);
             const std::string msg = TokenValidator::toError(tokenStatus);
             const std::string code = (httpCode == k401Unauthorized) ? "unauthorized" : "internal";
+            LOG_ERROR(std::string("addTechProcess token validation failed: ") + msg);
             co_return makeJsonResponse(makeErrorObj(code, msg), httpCode);
         }
 
@@ -324,6 +328,7 @@ drogon::Task<drogon::HttpResponsePtr> RowController::addTechProcess(drogon::Http
             drogon::MultiPartParser parser;
             if (parser.parse(req) != 0)
             {
+                LOG_ERROR("addTechProcess parse error: failed to parse request body");
                 co_return makeErrorResponse("bad_request", "Failed to parse request body", k400BadRequest);
             }
             const auto &params = parser.getParameters();

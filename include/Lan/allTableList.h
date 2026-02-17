@@ -45,6 +45,9 @@ inline const std::unordered_map<std::string, std::string> kTableMinioBySlot = {
 // Маппинг базовой таблицы -> object_type для global_object_registry.
 inline const std::unordered_map<std::string, std::string> kTableObjectTypes = {
     {"milling_tool_catalog", "milling_tool"},
+    {"details_catalog", "detail"},
+    {"blueprint_details", "blueprint_detail"},
+    {"tech_process_catalog", "tech_process"},
 };
 
 inline bool tryGetTableNameById(int nodeId, std::string &outName)

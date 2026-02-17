@@ -180,11 +180,26 @@ drogon::Task<WriteResult> RowWriteService::write(const RowController::ParsedRequ
     {
         if (trans)
         {
-            trans->rollback();
+            try
+            {
+                trans->rollback();
+            }
+            catch (const std::exception &e)
+            {
+                Logger::instance().error(std::string("RowWriteService: rollback failed: ") + e.what());
+            }
         }
         for (const auto &obj : uploadedObjects)
         {
-            (void)minioClient.deleteObject(obj.bucket, obj.objectKey);
+            if (!minioClient.deleteObject(obj.bucket, obj.objectKey))
+            {
+                std::ostringstream oss;
+                oss << "RowWriteService: failed to cleanup uploaded object"
+                    << " bucket=" << obj.bucket
+                    << " key=" << obj.objectKey
+                    << " minioError=" << minioClient.lastError();
+                Logger::instance().error(oss.str());
+            }
         }
         std::rethrow_exception(eptr);
     }

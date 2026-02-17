@@ -142,7 +142,7 @@ FOR EACH ROW
 EXECUTE FUNCTION public.sync_milling_tool_catalog_to_registry();
 
 -- Таблица изображений для инструментов (1:N связь с milling_tool_catalog)
--- Хранит ссылки на MinIO для большого и маленького изображений, а также метаданные для ImageWithLink
+-- Хранит ссылки на MinIO для большого и маленького изображений
 -- 1:N связь: один инструмент -> много изображений (по слотам image_*)
 CREATE TABLE IF NOT EXISTS public.milling_tool_images (
     -- id: первичный ключ изображения
@@ -165,10 +165,6 @@ CREATE TABLE IF NOT EXISTS public.milling_tool_images (
     small_object_key TEXT NULL,
     small_mime_type TEXT NULL,
     small_size_bytes BIGINT NULL,
-
-    -- метаданные для ImageWithLink (опционально)
-    link_name TEXT NULL,
-    link_url TEXT NULL,
 
     -- временные метки
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),

@@ -375,8 +375,6 @@ public:
             return plan;
         }
 
-        const Json::Value &meta = payload.isMember("meta") ? payload["meta"] : Json::Value(Json::objectValue);
-        const Json::Value &imageMeta = meta.isMember("imageMeta") ? meta["imageMeta"] : Json::Value(Json::objectValue);
 
         std::vector<const AttachmentInput *> attachments;
         for (const auto &att : parsed.attachments)
@@ -386,15 +384,14 @@ public:
                 attachments.push_back(&att);
             }
         }
-        if (!attachments.empty() || (imageMeta.isObject() && imageMeta.isMember(dbName)))
+        if (!attachments.empty())
         {
             appendImageSlotPlan(plan,
                                 rowId,
                                 dbName,
                                 attachments,
                                 objectKeys,
-                                minioConfig.bucket,
-                                typeStr == "ImageWithLink" ? imageMeta[dbName] : Json::Value(Json::nullValue));
+                                minioConfig.bucket);
         }
 
         return plan;
@@ -406,8 +403,7 @@ private:
                              const std::string &dbName,
                              const std::vector<const AttachmentInput *> &attachments,
                              const std::unordered_map<std::string, std::string> &objectKeys,
-                             const std::string &bucket,
-                             const Json::Value &imageMeta) const
+                             const std::string &bucket) const
     {
         const AttachmentInput *big = nullptr;
         const AttachmentInput *small = nullptr;
@@ -449,8 +445,8 @@ private:
         const std::string sql =
             "INSERT INTO " + imagesTable +
             " (" + fkCol + ", slot, big_bucket, big_object_key, big_mime_type, big_size_bytes, "
-            "small_bucket, small_object_key, small_mime_type, small_size_bytes, link_name, link_url) "
-            "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) "
+            "small_bucket, small_object_key, small_mime_type, small_size_bytes) "
+            "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) "
             "ON CONFLICT (" + fkCol + ", slot) DO UPDATE SET "
             "big_bucket = COALESCE(EXCLUDED.big_bucket, " + imagesTable + ".big_bucket), "
             "big_object_key = COALESCE(EXCLUDED.big_object_key, " + imagesTable + ".big_object_key), "
@@ -460,14 +456,12 @@ private:
             "small_object_key = COALESCE(EXCLUDED.small_object_key, " + imagesTable + ".small_object_key), "
             "small_mime_type = COALESCE(EXCLUDED.small_mime_type, " + imagesTable + ".small_mime_type), "
             "small_size_bytes = COALESCE(EXCLUDED.small_size_bytes, " + imagesTable + ".small_size_bytes), "
-            "link_name = COALESCE(EXCLUDED.link_name, " + imagesTable + ".link_name), "
-            "link_url = COALESCE(EXCLUDED.link_url, " + imagesTable + ".link_url), "
             "updated_at = now() "
             "RETURNING id";
 
         DbOp op;
         op.debugName = "upsert_image_slot";
-        op.exec = [rowId, dbName, bucket, big, small, objectKeys, imageMeta, sql](
+        op.exec = [rowId, dbName, bucket, big, small, objectKeys, sql](
                       const std::shared_ptr<drogon::orm::Transaction> &trans, Json::Value &) -> drogon::Task<void> {
             std::string bigObjectKey;
             std::string bigMime;
@@ -497,20 +491,6 @@ private:
                 }
                 smallMime = small->mimeType;
                 smallSize = static_cast<int64_t>(small->data.size());
-            }
-
-            std::string linkName;
-            std::string linkUrl;
-            if (imageMeta.isObject())
-            {
-                if (imageMeta.isMember("name") && imageMeta["name"].isString())
-                {
-                    linkName = imageMeta["name"].asString();
-                }
-                if (imageMeta.isMember("link") && imageMeta["link"].isString())
-                {
-                    linkUrl = imageMeta["link"].asString();
-                }
             }
 
             auto binder = (*trans << sql);
@@ -546,14 +526,6 @@ private:
                 binder << nullptr;
             if (hasSmall)
                 binder << smallSize;
-            else
-                binder << nullptr;
-            if (!linkName.empty())
-                binder << linkName;
-            else
-                binder << nullptr;
-            if (!linkUrl.empty())
-                binder << linkUrl;
             else
                 binder << nullptr;
 

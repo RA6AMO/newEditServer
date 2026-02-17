@@ -61,6 +61,7 @@ drogon::Task<drogon::HttpResponsePtr> RowController::addRow(drogon::HttpRequestP
         }
         catch (const std::exception &e)
         {
+            LOG_ERROR(std::string("addRow payload parse error: ") + e.what());
             co_return makeErrorResponse("bad_request", "Failed to parse request payload: " + std::string(e.what()), k400BadRequest);
         }
 
@@ -79,6 +80,7 @@ drogon::Task<drogon::HttpResponsePtr> RowController::addRow(drogon::HttpRequestP
         }
         catch (const RowWriteError &e)
         {
+            LOG_ERROR(std::string("addRow write error: code=") + e.code() + " message=" + e.what());
             co_return makeJsonResponse(makeErrorObj(e.code(), e.what(), e.details()), e.status());
         }
 

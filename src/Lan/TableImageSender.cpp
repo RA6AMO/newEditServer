@@ -200,8 +200,6 @@ void appendBinaryPart(std::string &body,
                       const std::string &mime,
                       const std::string &filename,
                       const std::string &reason,
-                      const std::string &linkName,
-                      const std::string &linkUrl,
                       const std::vector<uint8_t> &bytes)
 {
     body += "--";
@@ -228,19 +226,6 @@ void appendBinaryPart(std::string &body,
     {
         body += "X-Reason: ";
         body += reason;
-        body += "\r\n";
-    }
-
-    if (!linkName.empty())
-    {
-        body += "X-Link-Name: ";
-        body += linkName;
-        body += "\r\n";
-    }
-    if (!linkUrl.empty())
-    {
-        body += "X-Link-Url: ";
-        body += linkUrl;
         body += "\r\n";
     }
 
@@ -469,8 +454,6 @@ drogon::Task<drogon::HttpResponsePtr> TableImageSender::getTableImages(drogon::H
         std::string bigMime;
         std::string smallObjectKey;
         std::string smallMime;
-        std::string linkName;
-        std::string linkUrl;
     };
     ImageMeta meta;
     bool metaFound = false;
@@ -478,7 +461,7 @@ drogon::Task<drogon::HttpResponsePtr> TableImageSender::getTableImages(drogon::H
     {
         auto dbClient = app().getDbClient("default");
         const std::string sql =
-            "SELECT id, slot, big_object_key, big_mime_type, small_object_key, small_mime_type, link_name, link_url "
+            "SELECT id, slot, big_object_key, big_mime_type, small_object_key, small_mime_type "
             "FROM " +
             quoteIdent("public") + "." + quoteIdent(imagesTable) +
             " WHERE id = $1";
@@ -499,10 +482,6 @@ drogon::Task<drogon::HttpResponsePtr> TableImageSender::getTableImages(drogon::H
                 meta.smallObjectKey = r["small_object_key"].as<std::string>();
             if (!r["small_mime_type"].isNull())
                 meta.smallMime = r["small_mime_type"].as<std::string>();
-            if (!r["link_name"].isNull())
-                meta.linkName = r["link_name"].as<std::string>();
-            if (!r["link_url"].isNull())
-                meta.linkUrl = r["link_url"].as<std::string>();
             metaFound = true;
         }
     }
@@ -587,8 +566,6 @@ drogon::Task<drogon::HttpResponsePtr> TableImageSender::getTableImages(drogon::H
                      mime,
                      filename,
                      reason,
-                     meta.linkName,
-                     meta.linkUrl,
                      bytes);
 
     // Финальная JSON-часть: ok=true, errors=[]

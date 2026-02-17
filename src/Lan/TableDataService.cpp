@@ -80,14 +80,24 @@ TableDataService::getPage(const std::string &tableName,
     if (!filters.isNull())
     {
         if (!filters.isArray())
+        {
+            LOG_ERROR("TableDataService validation error: filters must be array; table=" + tableName);
             throw BadRequestError("filters must be array");
+        }
         if (filters.size() > kMaxFilters)
+        {
+            LOG_ERROR("TableDataService validation error: too many filters; table=" + tableName +
+                      "; filters_count=" + std::to_string(filters.size()));
             throw BadRequestError("too many filters");
+        }
     }
 
     auto cache = app().getPlugin<TableInfoCache>();
     if (!cache)
+    {
+        LOG_ERROR("TableDataService internal error: TableInfoCache is not initialized; table=" + tableName);
         throw std::runtime_error("TableInfoCache is not initialized");
+    }
 
     const std::string baseTable = resolveBaseTable(tableName);
 
@@ -104,9 +114,15 @@ TableDataService::getPage(const std::string &tableName,
     }
 
     if (allowedColumns.find(sortBy) == allowedColumns.end())
+    {
+        LOG_ERROR("TableDataService validation error: sortBy not allowed; table=" + tableName + "; sortBy=" + sortBy);
         throw BadRequestError("sortBy not allowed");
+    }
     if (sortDir != "asc" && sortDir != "desc")
+    {
+        LOG_ERROR("TableDataService validation error: invalid sortDir; table=" + tableName + "; sortDir=" + sortDir);
         throw BadRequestError("invalid sortDir");
+    }
 
     // WHERE
     std::string whereSql;
@@ -122,6 +138,7 @@ TableDataService::getPage(const std::string &tableName,
         int tableId = 0;
         if (!tryGetTableIdByName(tableName, tableId))
         {
+            LOG_ERROR("TableDataService validation error: unknown child table; table=" + tableName);
             throw BadRequestError("unknown child table");
         }
         const std::string childFilter =
@@ -203,6 +220,16 @@ TableDataService::getPage(const std::string &tableName,
     catch (const DrogonDbException &e)
     {
         LOG_ERROR(std::string("TableDataService DB error: ") + e.base().what());
+        throw;
+    }
+    catch (const std::exception &e)
+    {
+        LOG_ERROR(std::string("TableDataService error: ") + e.what() + "; table=" + tableName);
+        throw;
+    }
+    catch (...)
+    {
+        LOG_ERROR("TableDataService unknown error; table=" + tableName);
         throw;
     }
 }

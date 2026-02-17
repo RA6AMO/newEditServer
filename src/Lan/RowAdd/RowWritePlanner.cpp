@@ -1,11 +1,13 @@
 #include "Lan/RowAdd/RowWritePlanner.h"
 #include "Lan/RowAdd/DetailsCatalogPlanner.h"
 #include "Lan/allTableList.h"
+#include "Loger/Logger.h"
 #include "TableInfoCache.h"
 
 #include <drogon/drogon.h>
 #include <algorithm>
 #include <cctype>
+#include <sstream>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -72,12 +74,14 @@ SqlCommand buildInsertCommand(const Json::Value &payload,
 {
     if (!isSafeIdentifier(schema) || !isSafeIdentifier(table))
     {
+        LOG_ERROR("ImageSlotsPlanner: unsafe schema/table name");
         throw std::runtime_error("Unsafe schema/table name");
     }
 
     const Json::Value &fields = payload["fields"];
     if (!fields.isObject())
     {
+        LOG_ERROR("ImageSlotsPlanner: invalid payload, fields must be object");
         throw std::runtime_error("Invalid payload: fields must be object");
     }
 
@@ -92,6 +96,7 @@ SqlCommand buildInsertCommand(const Json::Value &payload,
         }
         if (!isSafeIdentifier(name))
         {
+            LOG_ERROR(std::string("ImageSlotsPlanner: unsafe column name: ") + name);
             throw std::runtime_error("Unsafe column name: " + name);
         }
         columns.push_back(name);
@@ -190,15 +195,18 @@ public:
         auto cache = drogon::app().getPlugin<TableInfoCache>();
         if (!cache)
         {
+            LOG_ERROR("ImageSlotsPlanner: TableInfoCache is not initialized");
             throw std::runtime_error("TableInfoCache is not initialized");
         }
         auto colsPtr = co_await cache->getColumns(payloadTable);
         if (!colsPtr)
         {
+            LOG_ERROR("ImageSlotsPlanner: TableInfoCache returned null columns pointer");
             throw std::runtime_error("TableInfoCache returned null columns pointer");
         }
         if (!colsPtr->isArray())
         {
+            LOG_ERROR("ImageSlotsPlanner: TableInfoCache returned invalid columns");
             throw std::runtime_error("TableInfoCache returned invalid columns");
         }
         if (colsPtr->empty())
@@ -357,6 +365,7 @@ public:
         const auto result = co_await drogon::orm::internal::SqlAwaiter(std::move(binder));
         if (result.empty())
         {
+            LOG_ERROR("ImageSlotsPlanner: insert did not return id");
             throw std::runtime_error("Insert did not return id");
         }
         const auto idField = result[0]["id"];
@@ -375,8 +384,6 @@ public:
         RowWritePlan plan;
         const Json::Value &payload = parsed.payload;
         const Json::Value &types = payload["types"];
-        const Json::Value &meta = payload.isMember("meta") ? payload["meta"] : Json::Value(Json::objectValue);
-        const Json::Value &imageMeta = meta.isMember("imageMeta") ? meta["imageMeta"] : Json::Value(Json::objectValue);
 
         std::unordered_map<std::string, std::vector<const AttachmentInput *>> byDbName;
         for (const auto &att : parsed.attachments)
@@ -401,8 +408,7 @@ public:
                                 dbName,
                                 kv.second,
                                 objectKeys,
-                                minioConfig.bucket,
-                                typeStr == "ImageWithLink" ? imageMeta[dbName] : Json::Value(Json::nullValue));
+                                minioConfig.bucket);
         }
         return plan;
     }
@@ -413,8 +419,7 @@ private:
                              const std::string &dbName,
                              const std::vector<const AttachmentInput *> &attachments,
                              const std::unordered_map<std::string, std::string> &objectKeys,
-                             const std::string &bucket,
-                             const Json::Value &imageMeta) const
+                             const std::string &bucket) const
     {
         // Конкретная стратегия image-слота:
         // - поддерживает роли "image"/"image_small"
@@ -453,6 +458,7 @@ private:
 
         if (!isSafeIdentifier(schema_) || !isSafeIdentifier(imagesTableName_) || !isSafeIdentifier(fkColumn_))
         {
+            LOG_ERROR("ImageSlotsPlanner: unsafe image table identifier");
             throw std::runtime_error("Unsafe image table identifier");
         }
         const std::string imagesTable = quoteIdent(schema_) + "." + quoteIdent(imagesTableName_);
@@ -460,8 +466,8 @@ private:
         const std::string sql =
             "INSERT INTO " + imagesTable +
             " (" + fkCol + ", slot, big_bucket, big_object_key, big_mime_type, big_size_bytes, "
-            "small_bucket, small_object_key, small_mime_type, small_size_bytes, link_name, link_url) "
-            "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) "
+            "small_bucket, small_object_key, small_mime_type, small_size_bytes) "
+            "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) "
             "ON CONFLICT (" + fkCol + ", slot) DO UPDATE SET "
             "big_bucket = COALESCE(EXCLUDED.big_bucket, " + imagesTable + ".big_bucket), "
             "big_object_key = COALESCE(EXCLUDED.big_object_key, " + imagesTable + ".big_object_key), "
@@ -471,14 +477,12 @@ private:
             "small_object_key = COALESCE(EXCLUDED.small_object_key, " + imagesTable + ".small_object_key), "
             "small_mime_type = COALESCE(EXCLUDED.small_mime_type, " + imagesTable + ".small_mime_type), "
             "small_size_bytes = COALESCE(EXCLUDED.small_size_bytes, " + imagesTable + ".small_size_bytes), "
-            "link_name = COALESCE(EXCLUDED.link_name, " + imagesTable + ".link_name), "
-            "link_url = COALESCE(EXCLUDED.link_url, " + imagesTable + ".link_url), "
             "updated_at = now() "
             "RETURNING id";
 
         DbOp op;
         op.debugName = "upsert_image_slot";
-        op.exec = [rowId, dbName, bucket, big, small, objectKeys, imageMeta, sql](const std::shared_ptr<drogon::orm::Transaction> &trans, Json::Value &) -> drogon::Task<void> {
+        op.exec = [rowId, dbName, bucket, big, small, objectKeys, sql](const std::shared_ptr<drogon::orm::Transaction> &trans, Json::Value &) -> drogon::Task<void> {
             std::string bigObjectKey;
             std::string bigMime;
             int64_t bigSize = 0;
@@ -507,20 +511,6 @@ private:
                 }
                 smallMime = small->mimeType;
                 smallSize = static_cast<int64_t>(small->data.size());
-            }
-
-            std::string linkName;
-            std::string linkUrl;
-            if (imageMeta.isObject())
-            {
-                if (imageMeta.isMember("name") && imageMeta["name"].isString())
-                {
-                    linkName = imageMeta["name"].asString();
-                }
-                if (imageMeta.isMember("link") && imageMeta["link"].isString())
-                {
-                    linkUrl = imageMeta["link"].asString();
-                }
             }
 
             auto binder = (*trans << sql);
@@ -556,14 +546,6 @@ private:
                 binder << nullptr;
             if (hasSmall)
                 binder << smallSize;
-            else
-                binder << nullptr;
-            if (!linkName.empty())
-                binder << linkName;
-            else
-                binder << nullptr;
-            if (!linkUrl.empty())
-                binder << linkUrl;
             else
                 binder << nullptr;
 

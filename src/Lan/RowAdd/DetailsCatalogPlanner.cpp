@@ -1,6 +1,7 @@
 #include "Lan/RowAdd/DetailsCatalogPlanner.h"
 
 #include "Lan/allTableList.h"
+#include "Loger/Logger.h"
 #include "TableInfoCache.h"
 
 #include <drogon/drogon.h>
@@ -8,6 +9,7 @@
 #include <cctype>
 #include <functional>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <unordered_map>
 #include <vector>
@@ -97,7 +99,6 @@ void bindJsonValue(drogon::orm::internal::SqlBinder &binder, const Json::Value &
 }
 
 void appendDetailImageSlotPlan(RowWritePlan &plan,
-                               Json::Value &warnings,
                                int64_t rowId,
                                const std::string &schema,
                                const std::string &imagesTableName,
@@ -105,8 +106,7 @@ void appendDetailImageSlotPlan(RowWritePlan &plan,
                                const std::string &dbName,
                                const std::vector<const AttachmentInput *> &attachments,
                                const std::unordered_map<std::string, std::string> &objectKeys,
-                               const std::string &bucket,
-                               const Json::Value &imageMeta)
+                               const std::string &bucket)
 {
     const AttachmentInput *big = nullptr;
     const AttachmentInput *small = nullptr;
@@ -139,39 +139,9 @@ void appendDetailImageSlotPlan(RowWritePlan &plan,
         }
     }
 
-    std::string linkName;
-    std::string linkUrl;
-    if (imageMeta.isObject())
-    {
-        if (imageMeta.isMember("name") && imageMeta["name"].isString())
-        {
-            linkName = imageMeta["name"].asString();
-        }
-        if (imageMeta.isMember("link") && imageMeta["link"].isString())
-        {
-            linkUrl = imageMeta["link"].asString();
-        }
-    }
-    if (!linkName.empty() || !linkUrl.empty())
-    {
-        Json::Value details(Json::objectValue);
-        details["dbName"] = dbName;
-        if (!linkName.empty())
-        {
-            details["name"] = linkName;
-        }
-        if (!linkUrl.empty())
-        {
-            details["link"] = linkUrl;
-        }
-        appendWarning(warnings,
-                      "image_meta_ignored",
-                      "image meta name/link is currently ignored for details_catalog",
-                      details);
-    }
-
     if (!isSafeIdentifier(schema) || !isSafeIdentifier(imagesTableName) || !isSafeIdentifier(fkColumn))
     {
+        LOG_ERROR("DetailsCatalogPlanner: unsafe image table identifier");
         throw std::runtime_error("Unsafe image table identifier");
     }
     const std::string imagesTable = quoteIdent(schema) + "." + quoteIdent(imagesTableName);
@@ -313,11 +283,13 @@ drogon::Task<std::optional<ValidationError>> DetailsCatalogPlanner::validate(con
     auto cache = drogon::app().getPlugin<TableInfoCache>();
     if (!cache)
     {
+        LOG_ERROR("DetailsCatalogPlanner: TableInfoCache is not initialized");
         throw std::runtime_error("TableInfoCache is not initialized");
     }
     auto colsPtr = co_await cache->getColumns(payloadTable);
     if (!colsPtr || !colsPtr->isArray())
     {
+        LOG_ERROR("DetailsCatalogPlanner: TableInfoCache returned invalid columns");
         throw std::runtime_error("TableInfoCache returned invalid columns");
     }
     if (colsPtr->empty())
@@ -460,11 +432,13 @@ drogon::Task<int64_t> DetailsCatalogPlanner::insertBaseRow(const RowController::
 
     if (!isSafeIdentifier(schema_) || !isSafeIdentifier(baseTable_))
     {
+        LOG_ERROR("DetailsCatalogPlanner: unsafe schema/table name");
         throw std::runtime_error("Unsafe schema/table name");
     }
     const Json::Value &fields = payload["fields"];
     if (!fields.isObject())
     {
+        LOG_ERROR("DetailsCatalogPlanner: invalid payload, fields must be object");
         throw std::runtime_error("Invalid payload: fields must be object");
     }
 
@@ -478,6 +452,7 @@ drogon::Task<int64_t> DetailsCatalogPlanner::insertBaseRow(const RowController::
         }
         if (!isSafeIdentifier(name))
         {
+            LOG_ERROR(std::string("DetailsCatalogPlanner: unsafe column name: ") + name);
             throw std::runtime_error("Unsafe column name: " + name);
         }
         columns.push_back(name);
@@ -516,6 +491,7 @@ drogon::Task<int64_t> DetailsCatalogPlanner::insertBaseRow(const RowController::
     const auto result = co_await drogon::orm::internal::SqlAwaiter(std::move(binder));
     if (result.empty())
     {
+        LOG_ERROR("DetailsCatalogPlanner: insert did not return id");
         throw std::runtime_error("Insert did not return id");
     }
     co_return result[0]["id"].as<int64_t>();
@@ -530,8 +506,6 @@ RowWritePlan DetailsCatalogPlanner::buildWritePlan(int64_t rowId,
     const Json::Value &payload = parsed.payload;
     const Json::Value &types = payload.isMember("types") ? payload["types"] : Json::Value(Json::objectValue);
     const Json::Value &meta = payload.isMember("meta") ? payload["meta"] : Json::Value(Json::objectValue);
-    const Json::Value &imageMeta =
-        meta.isObject() && meta.isMember("imageMeta") ? meta["imageMeta"] : Json::Value(Json::objectValue);
     const Json::Value &blueprintMeta =
         meta.isObject() && meta.isMember("blueprintCorrelations") ? meta["blueprintCorrelations"] : Json::Value(Json::objectValue);
 
@@ -605,7 +579,6 @@ RowWritePlan DetailsCatalogPlanner::buildWritePlan(int64_t rowId,
             continue;
         }
         appendDetailImageSlotPlan(plan,
-                                  staticWarnings,
                                   rowId,
                                   schema_,
                                   "detail_images",
@@ -613,8 +586,7 @@ RowWritePlan DetailsCatalogPlanner::buildWritePlan(int64_t rowId,
                                   dbName,
                                   kv.second,
                                   objectKeys,
-                                  minioConfig.bucket,
-                                  typeStr == "ImageWithLink" ? imageMeta[dbName] : Json::Value(Json::nullValue));
+                                  minioConfig.bucket);
     }
 
     DbOp bootstrapOp;
@@ -654,6 +626,12 @@ RowWritePlan DetailsCatalogPlanner::buildWritePlan(int64_t rowId,
             }
             catch (const std::exception &e)
             {
+                std::ostringstream oss;
+                oss << "DetailsCatalogPlanner: blueprint bootstrap failed"
+                    << " dbName=" << dbName
+                    << " correlationId=" << correlationId
+                    << " error=" << e.what();
+                LOG_ERROR(oss.str());
                 Json::Value d(Json::objectValue);
                 d["dbName"] = dbName;
                 d["correlationId"] = correlationId;
@@ -687,6 +665,11 @@ RowWritePlan DetailsCatalogPlanner::buildWritePlan(int64_t rowId,
             }
             catch (const std::exception &e)
             {
+                std::ostringstream oss;
+                oss << "DetailsCatalogPlanner: tech process bootstrap failed"
+                    << " dbName=" << dbName
+                    << " error=" << e.what();
+                LOG_ERROR(oss.str());
                 Json::Value d(Json::objectValue);
                 d["dbName"] = dbName;
                 d["error"] = e.what();
