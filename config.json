@@ -9,8 +9,8 @@
     "log_size_limit": 100000000,
     "enable_session": true,
     "session_timeout": 3600,
-    "client_max_body_size": 10485760,
-    "client_max_memory_body_size": "1M"
+    "client_max_body_size": 1073741824
+    
   },
   "listeners": [
     {
