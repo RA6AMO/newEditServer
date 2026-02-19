@@ -16,6 +16,7 @@ class CellUpdateController : public drogon::HttpController<CellUpdateController>
 public:
     METHOD_LIST_BEGIN
     ADD_METHOD_TO(CellUpdateController::updateCell, "/row/updateCell", drogon::Post);
+    ADD_METHOD_TO(CellUpdateController::updateBlueprint, "/row/updateBlueprint", drogon::Post);
     METHOD_LIST_END
 
     /// Парсинг запроса: извлечение JSON payload и файлов.
@@ -26,6 +27,7 @@ public:
     };
 
     drogon::Task<drogon::HttpResponsePtr> updateCell(drogon::HttpRequestPtr req);
+    drogon::Task<drogon::HttpResponsePtr> updateBlueprint(drogon::HttpRequestPtr req);
 
 private:
     ParsedRequest parseMultipartRequest(drogon::HttpRequestPtr req) const;
