@@ -15,9 +15,10 @@ SoftDeletePurger, SoftDeletePurgerPlugin, SoftDeletePurgerController.
 1) Soft delete выполняется контроллером RowDeleteController:
    - ставит is_deleted = TRUE
    - ставит deleted_at = now()
+   - для details_catalog каскадно проставляется soft delete в blueprint_details
+     (и позже в tech_process), чтобы purger и клиент видели согласованное состояние
 
-2) Hard delete выполняется RowDeleteSer
-vice:
+2) Hard delete выполняется RowDeleteService:
    - использует ITableRowDeletePlanner для построения плана
    - удаляет записи из БД
    - удаляет файлы из MinIO (через MinioPlugin)
@@ -76,10 +77,19 @@ vice:
 - запускает таймер runEvery(...)
 - предоставляет метод runOnce() для ручного вызова
 
-Ключевые поля конфига:
+Формат конфига (два варианта):
+- Один purger (обратная совместимость): корневые ключи table, retention_days,
+  interval_minutes, batch_size, use_advisory_lock, advisory_lock_key.
+- Несколько таблиц: массив "purgers": [ { "table": "...", "retention_days": 30,
+  "batch_size": 100, "use_advisory_lock": true, "advisory_lock_key": 739001 }, ... ].
+  Общий для плагина ключ interval_minutes задаёт период запуска для всех purger'ов.
+  Порядок таблиц в массиве не критичен для milling_tool_catalog и details_catalog
+  (таблицы независимы); при добавлении purger для blueprint_details его можно
+  ставить перед details_catalog.
+
+Ключевые поля конфига (для каждого purger или корень):
 - table
 - retention_days
-- interval_minutes
 - batch_size
 - use_advisory_lock
 - advisory_lock_key
@@ -142,10 +152,8 @@ interval_minutes = 0
   deleted_at TIMESTAMPTZ NULL
 
 Вариант 2 (несколько таблиц):
-- Создать отдельный purger на каждую таблицу:
-  - несколько плагинов с разным конфигом
-  - или отдельные инстансы SoftDeletePurger,
-    запускаемые вручную/по расписанию
+- В config.json указать массив "purgers": [ { "table": "table1", ... }, { "table": "table2", ... } ].
+  Один плагин запускает все purger'ы по одному таймеру и суммирует количество удалённых строк.
 
 Примечание:
 RowDeleteService поддерживает таблицы, зарегистрированные в
@@ -179,7 +187,24 @@ createDefaultRowDeletePlannerRegistry().
 
 
 =====================================================================
-5. ВАЖНЫЕ ДЕТАЛИ И РИСКИ
+5. ТАБЛИЦА details_catalog
+=====================================================================
+
+При soft delete детали (details_catalog) контроллер каскадно помечает
+is_deleted = TRUE в blueprint_details (позже то же для tech_process).
+При restore — сначала восстанавливаются дочерние (blueprint_details), затем родитель.
+
+При purge (hard delete) детали:
+- Планировщик DetailsCatalogDeletePlanner собирает объекты MinIO из
+  detail_images (big/small) и из blueprint_details (bucket/object_key) по detail_id.
+- Выполняется один DELETE по details_catalog; CASCADE в БД удаляет строки
+  в detail_images и blueprint_details.
+- По собранным ключам удаляются объекты в MinIO.
+Иначе после purge детали файлы чертежей и изображений остались бы в MinIO.
+
+
+=====================================================================
+6. ВАЖНЫЕ ДЕТАЛИ И РИСКИ
 =====================================================================
 
 - deleted_at обязательно должен устанавливаться при soft delete.
@@ -191,24 +216,24 @@ createDefaultRowDeletePlannerRegistry().
 
 
 =====================================================================
-6. ЧАСТЫЕ ИЗМЕНЕНИЯ
+7. ЧАСТЫЕ ИЗМЕНЕНИЯ
 =====================================================================
 
-6.1 Изменить период хранения
+7.1 Изменить период хранения
 ----------------------------
-config.json -> retention_days
+config.json -> retention_days (в элементе purgers или в корне)
 
-6.2 Изменить частоту работы
+7.2 Изменить частоту работы
 ----------------------------
 config.json -> interval_minutes
 
-6.3 Изменить размер батча
+7.3 Изменить размер батча
 --------------------------
-config.json -> batch_size
+config.json -> batch_size (в элементе purgers или в корне)
 
 
 =====================================================================
-7. КАК ЭТО РАБОТАЕТ В РАНТАЙМЕ (КРАТКО)
+8. КАК ЭТО РАБОТАЕТ В РАНТАЙМЕ (КРАТКО)
 =====================================================================
 
 1) Клиент вызывает POST /row/delete -> запись soft deleted

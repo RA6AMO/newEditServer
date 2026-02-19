@@ -17,11 +17,9 @@ int clampPositiveInt(int value, int fallback)
     }
     return value;
 }
-} // namespace
 
-void SoftDeletePurgerPlugin::initAndStart(const Json::Value &config)
+void applyPurgerConfig(const Json::Value &config, SoftDeletePurgerConfig &cfg)
 {
-    SoftDeletePurgerConfig cfg;
     if (config.isMember("table") && config["table"].isString())
     {
         cfg.table = config["table"].asString();
@@ -42,6 +40,33 @@ void SoftDeletePurgerPlugin::initAndStart(const Json::Value &config)
     {
         cfg.advisoryLockKey = config["advisory_lock_key"].asInt64();
     }
+}
+} // namespace
+
+void SoftDeletePurgerPlugin::initAndStart(const Json::Value &config)
+{
+    deleteService_ = std::make_shared<RowDeleteService>();
+
+    if (config.isMember("purgers") && config["purgers"].isArray())
+    {
+        for (const auto &item : config["purgers"])
+        {
+            if (!item.isObject())
+            {
+                continue;
+            }
+            SoftDeletePurgerConfig cfg;
+            applyPurgerConfig(item, cfg);
+            purgers_.push_back(std::make_shared<SoftDeletePurger>(cfg, deleteService_));
+        }
+    }
+    else
+    {
+        // Обратная совместимость: один purger из корневых ключей.
+        SoftDeletePurgerConfig cfg;
+        applyPurgerConfig(config, cfg);
+        purgers_.push_back(std::make_shared<SoftDeletePurger>(cfg, deleteService_));
+    }
 
     int intervalMinutes = 60;
     if (config.isMember("interval_minutes") && config["interval_minutes"].isInt())
@@ -49,24 +74,26 @@ void SoftDeletePurgerPlugin::initAndStart(const Json::Value &config)
         intervalMinutes = clampPositiveInt(config["interval_minutes"].asInt(), intervalMinutes);
     }
 
-    purger_ = std::make_shared<SoftDeletePurger>(cfg, std::make_shared<RowDeleteService>());
-
-    if (intervalMinutes > 0)
+    if (intervalMinutes > 0 && !purgers_.empty())
     {
         const double intervalSeconds = static_cast<double>(intervalMinutes) * 60.0;
         timerId_ = drogon::app().getLoop()->runEvery(
             intervalSeconds,
             drogon::async_func([this]() -> drogon::Task<void> {
-                if (!purger_)
+                if (purgers_.empty())
                 {
                     co_return;
                 }
                 try
                 {
-                    const int purged = co_await purger_->runOnce();
-                    if (purged > 0)
+                    int totalPurged = 0;
+                    for (const auto &p : purgers_)
                     {
-                        Logger::instance().info("SoftDeletePurgerPlugin: purged rows=" + std::to_string(purged));
+                        totalPurged += co_await p->runOnce();
+                    }
+                    if (totalPurged > 0)
+                    {
+                        Logger::instance().info("SoftDeletePurgerPlugin: purged rows=" + std::to_string(totalPurged));
                     }
                 }
                 catch (const std::exception &e)
@@ -85,15 +112,21 @@ void SoftDeletePurgerPlugin::shutdown()
         drogon::app().getLoop()->invalidateTimer(timerId_);
         timerId_ = trantor::InvalidTimerId;
     }
-    purger_.reset();
+    purgers_.clear();
+    deleteService_.reset();
 }
 
 drogon::Task<int> SoftDeletePurgerPlugin::runOnce()
 {
-    if (!purger_)
+    if (purgers_.empty())
     {
-        Logger::instance().error("SoftDeletePurgerPlugin: purger is not initialized");
+        Logger::instance().error("SoftDeletePurgerPlugin: no purgers initialized");
         co_return 0;
     }
-    co_return co_await purger_->runOnce();
+    int total = 0;
+    for (const auto &p : purgers_)
+    {
+        total += co_await p->runOnce();
+    }
+    co_return total;
 }

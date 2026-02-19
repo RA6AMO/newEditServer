@@ -175,7 +175,7 @@ drogon::Task<std::optional<BlueprintFileMeta>> selectMainBlueprintByDetailId(
     int64_t detailId)
 {
     const std::string sql =
-        "SELECT id, bucket, object_key, filename_original, mime_type "
+        "SELECT id, global_id, bucket, object_key, filename_original, mime_type "
         "FROM public.blueprint_details "
         "WHERE detail_id = $1 "
         "  AND is_deleted = false "
@@ -206,6 +206,7 @@ drogon::Task<std::optional<BlueprintFileMeta>> selectMainBlueprintByDetailId(
     BlueprintFileMeta meta;
     const auto &r = result[0];
     meta.id = r["id"].as<int64_t>();
+    meta.globalId = r["global_id"].as<int64_t>();
     if (!r["bucket"].isNull())
     {
         meta.bucket = r["bucket"].as<std::string>();
@@ -230,7 +231,7 @@ drogon::Task<std::optional<BlueprintFileMeta>> selectBlueprintByGlobalId(
     int64_t blueprintGlobalId)
 {
     const std::string sql =
-        "SELECT id, bucket, object_key, filename_original, mime_type "
+        "SELECT id, global_id, bucket, object_key, filename_original, mime_type "
         "FROM public.blueprint_details "
         "WHERE global_id = $1 "
         "  AND is_deleted = false "
@@ -251,6 +252,7 @@ drogon::Task<std::optional<BlueprintFileMeta>> selectBlueprintByGlobalId(
     BlueprintFileMeta meta;
     const auto &r = result[0];
     meta.id = r["id"].as<int64_t>();
+    meta.globalId = r["global_id"].as<int64_t>();
     if (!r["bucket"].isNull())
     {
         meta.bucket = r["bucket"].as<std::string>();
@@ -414,6 +416,7 @@ drogon::Task<drogon::HttpResponsePtr> BlueprintFileSender::getBlueprintFile(drog
     resp->setStatusCode(k200OK);
     resp->setContentTypeString(mime);
     resp->addHeader("Content-Disposition", "attachment; filename=\"" + filename + "\"");
+    resp->addHeader("Global-Id-For-Blueprint", std::to_string(chosenMeta->globalId));
     if (!bytes.empty())
     {
         resp->setBody(std::string(reinterpret_cast<const char *>(bytes.data()), bytes.size()));

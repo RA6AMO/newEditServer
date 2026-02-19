@@ -99,6 +99,7 @@ drogon::Task<drogon::HttpResponsePtr> CellUpdateController::updateCell(drogon::H
             const auto httpCode = TokenValidator::toHttpCode(tokenStatus);
             const std::string msg = TokenValidator::toError(tokenStatus);
             const std::string code = (httpCode == k401Unauthorized) ? "unauthorized" : "internal";
+            LOG_ERROR(std::string("updateCell token validation failed: ") + msg);
             co_return makeJsonResponse(makeErrorObj(code, msg), httpCode);
         }
 
@@ -109,6 +110,7 @@ drogon::Task<drogon::HttpResponsePtr> CellUpdateController::updateCell(drogon::H
         }
         catch (const std::exception &e)
         {
+            LOG_ERROR(std::string("updateCell parse error: ") + e.what());
             co_return makeErrorResponse("bad_request",
                                         "Failed to parse request payload: " + std::string(e.what()),
                                         k400BadRequest);
@@ -116,6 +118,7 @@ drogon::Task<drogon::HttpResponsePtr> CellUpdateController::updateCell(drogon::H
 
         if (!parsed.payload.isObject())
         {
+            LOG_ERROR("updateCell: invalid payload, expected JSON object");
             co_return makeErrorResponse("bad_request",
                                         "Invalid payload: expected JSON object",
                                         k400BadRequest);
@@ -132,6 +135,7 @@ drogon::Task<drogon::HttpResponsePtr> CellUpdateController::updateCell(drogon::H
         }
         catch (const CellUpdateError &e)
         {
+            LOG_ERROR(std::string("updateCell CellUpdateError: code=") + e.code() + " message=" + e.what());
             co_return makeJsonResponse(makeErrorObj(e.code(), e.what(), e.details()), e.status());
         }
     }
@@ -167,6 +171,7 @@ drogon::Task<drogon::HttpResponsePtr> CellUpdateController::updateBlueprint(drog
 
         if (req->contentType() != CT_MULTIPART_FORM_DATA)
         {
+            LOG_ERROR("updateBlueprint: invalid content type, multipart/form-data is required");
             co_return makeErrorResponse("bad_request", "Invalid payload: multipart/form-data is required", k400BadRequest);
         }
 
@@ -180,24 +185,28 @@ drogon::Task<drogon::HttpResponsePtr> CellUpdateController::updateBlueprint(drog
         auto payloadIt = params.find("payload");
         if (payloadIt == params.end())
         {
+            LOG_ERROR("updateBlueprint: missing 'payload' field in request");
             co_return makeErrorResponse("bad_request", "Missing 'payload' field in request", k400BadRequest);
         }
         Json::Value payload;
         Json::Reader reader;
         if (!reader.parse(payloadIt->second, payload) || !payload.isObject())
         {
+            LOG_ERROR("updateBlueprint: invalid JSON in payload field");
             co_return makeErrorResponse("bad_request", "Invalid JSON in payload field", k400BadRequest);
         }
         const auto &filesMap = parser.getFilesMap();
         auto fileIt = filesMap.find("file");
         if (fileIt == filesMap.end())
         {
+            LOG_ERROR("updateBlueprint: missing 'file' part in multipart request");
             co_return makeErrorResponse("bad_request", "Missing 'file' part in multipart request", k400BadRequest);
         }
 
         const auto globalIdOpt = payload.isMember("global_id") ? parseInt64Loose(payload["global_id"]) : std::nullopt;
         if (!globalIdOpt || *globalIdOpt <= 0)
         {
+            LOG_ERROR("updateBlueprint: invalid or missing global_id (required, must be positive)");
             co_return makeErrorResponse("bad_request", "Invalid payload: global_id is required and must be positive", k400BadRequest);
         }
         const int64_t globalId = *globalIdOpt;
@@ -209,24 +218,36 @@ drogon::Task<drogon::HttpResponsePtr> CellUpdateController::updateBlueprint(drog
         auto dbClient = app().getDbClient("default");
         int64_t blueprintId = 0;
         int64_t detailId = 0;
+        std::string oldBucket;
+        std::string oldObjectKey;
         {
-            auto binder = (*dbClient << "SELECT id, detail_id FROM public.blueprint_details WHERE global_id = $1 AND is_deleted = false");
+            auto binder = (*dbClient << "SELECT id, detail_id, bucket, object_key FROM public.blueprint_details WHERE global_id = $1 AND is_deleted = false");
             binder << globalId;
             const auto result = co_await orm::internal::SqlAwaiter(std::move(binder));
             if (result.empty())
             {
+                LOG_ERROR(std::string("updateBlueprint: blueprint not found for global_id=") + std::to_string(globalId));
                 Json::Value details(Json::objectValue);
                 details["globalId"] = static_cast<Json::Int64>(globalId);
                 co_return makeJsonResponse(makeErrorObj("not_found", "Blueprint not found for global_id", details), k404NotFound);
             }
             blueprintId = result[0]["id"].as<int64_t>();
             detailId = result[0]["detail_id"].as<int64_t>();
+            if (!result[0]["bucket"].isNull())
+            {
+                oldBucket = result[0]["bucket"].as<std::string>();
+            }
+            if (!result[0]["object_key"].isNull())
+            {
+                oldObjectKey = result[0]["object_key"].as<std::string>();
+            }
         }
 
         const auto content = fileIt->second.fileContent();
         std::vector<uint8_t> fileData(content.begin(), content.end());
         if (fileData.empty())
         {
+            LOG_ERROR("updateBlueprint: uploaded file is empty");
             co_return makeErrorResponse("bad_request", "Uploaded file is empty", k400BadRequest);
         }
         const std::string filename = fileIt->second.getFileName();
@@ -235,6 +256,7 @@ drogon::Task<drogon::HttpResponsePtr> CellUpdateController::updateBlueprint(drog
         auto minioPlugin = app().getPlugin<MinioPlugin>();
         if (!minioPlugin)
         {
+            LOG_ERROR("updateBlueprint: MinioPlugin is not initialized");
             co_return makeErrorResponse("internal", "MinioPlugin is not initialized", k500InternalServerError);
         }
         MinioClient &minio = minioPlugin->client();
@@ -305,7 +327,15 @@ drogon::Task<drogon::HttpResponsePtr> CellUpdateController::updateBlueprint(drog
         const auto updateRes = co_await orm::internal::SqlAwaiter(std::move(updateBinder));
         if (updateRes.affectedRows() == 0)
         {
+            LOG_ERROR("updateBlueprint: blueprint row vanished during update (affectedRows=0)");
             throw std::runtime_error("Blueprint row vanished during update");
+        }
+
+        // Удаляем из MinIO старый файл чертежа, если он был и отличается от нового.
+        if (!oldObjectKey.empty() && (oldBucket != bucket || oldObjectKey != objectKey))
+        {
+            std::string ob = oldBucket.empty() ? minioPlugin->minioConfig().bucket : oldBucket;
+            (void)minio.deleteObject(ob, oldObjectKey);
         }
 
         Json::Value root(Json::objectValue);

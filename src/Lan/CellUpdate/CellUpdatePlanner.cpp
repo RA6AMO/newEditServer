@@ -10,6 +10,7 @@
 #include <optional>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace
 {
@@ -117,15 +118,20 @@ bool isImageType(const std::string &typeStr)
 class ImageSlotsUpdatePlanner : public ITableCellUpdatePlanner
 {
 public:
+    /// conflictWherePredicate: для таблиц с частичным уникальным индексом (например detail_images
+    /// с ux_detail_images_detail_slot_active WHERE is_deleted = false) задаёт предикат ON CONFLICT,
+    /// например " WHERE is_deleted = false". Для полного UNIQUE (milling_tool_images) — пустая строка.
     ImageSlotsUpdatePlanner(std::string tableName,
                             std::string imagesTableName,
                             std::string fkColumn,
-                            std::string schema)
+                            std::string schema,
+                            std::string conflictWherePredicate = {})
         : tableName_(std::move(tableName)),
           baseTable_(resolveBaseTable(tableName_)),
           imagesTableName_(std::move(imagesTableName)),
           fkColumn_(std::move(fkColumn)),
-          schema_(std::move(schema))
+          schema_(std::move(schema)),
+          conflictWherePredicate_(std::move(conflictWherePredicate))
     {
     }
 
@@ -442,12 +448,63 @@ private:
         }
         const std::string imagesTable = quoteIdent(schema_) + "." + quoteIdent(imagesTableName_);
         const std::string fkCol = quoteIdent(fkColumn_);
+
+        // Сначала выбираем текущие ключи в MinIO, чтобы после успешного upsert удалить старые объекты.
+        std::string sqlSelect = "SELECT big_bucket, big_object_key, small_bucket, small_object_key FROM " + imagesTable +
+                               " WHERE " + fkCol + " = $1 AND slot = $2";
+        if (!conflictWherePredicate_.empty())
+        {
+            sqlSelect += " AND is_deleted = false";
+        }
+        DbOp selectOldKeysOp;
+        selectOldKeysOp.debugName = "select_old_image_keys";
+        selectOldKeysOp.exec = [rowId, dbName, sqlSelect, bucket](
+                                  const std::shared_ptr<drogon::orm::Transaction> &trans, Json::Value &runtimeExtra) -> drogon::Task<void> {
+            auto binder = (*trans << sqlSelect);
+            binder << rowId << dbName;
+            const auto result = co_await drogon::orm::internal::SqlAwaiter(std::move(binder));
+            Json::Value arr(Json::arrayValue);
+            std::unordered_set<std::string> seen;
+            auto addKey = [&](const drogon::orm::Field &bucketField, const drogon::orm::Field &keyField) {
+                if (keyField.isNull())
+                {
+                    return;
+                }
+                const std::string key = keyField.as<std::string>();
+                if (key.empty())
+                {
+                    return;
+                }
+                std::string b = bucket;
+                if (!bucketField.isNull())
+                {
+                    b = bucketField.as<std::string>();
+                }
+                const std::string uniq = b + "/" + key;
+                if (seen.insert(uniq).second)
+                {
+                    Json::Value obj(Json::objectValue);
+                    obj["bucket"] = b;
+                    obj["objectKey"] = key;
+                    arr.append(obj);
+                }
+            };
+            for (const auto &row : result)
+            {
+                addKey(row["big_bucket"], row["big_object_key"]);
+                addKey(row["small_bucket"], row["small_object_key"]);
+            }
+            runtimeExtra["oldImageKeys"] = std::move(arr);
+            co_return;
+        };
+        plan.preUploadDbOps.insert(plan.preUploadDbOps.begin(), std::move(selectOldKeysOp));
+
         const std::string sql =
             "INSERT INTO " + imagesTable +
             " (" + fkCol + ", slot, big_bucket, big_object_key, big_mime_type, big_size_bytes, "
             "small_bucket, small_object_key, small_mime_type, small_size_bytes) "
             "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) "
-            "ON CONFLICT (" + fkCol + ", slot) DO UPDATE SET "
+            "ON CONFLICT (" + fkCol + ", slot)" + conflictWherePredicate_ + " DO UPDATE SET "
             "big_bucket = COALESCE(EXCLUDED.big_bucket, " + imagesTable + ".big_bucket), "
             "big_object_key = COALESCE(EXCLUDED.big_object_key, " + imagesTable + ".big_object_key), "
             "big_mime_type = COALESCE(EXCLUDED.big_mime_type, " + imagesTable + ".big_mime_type), "
@@ -541,6 +598,7 @@ private:
     std::string imagesTableName_;
     std::string fkColumn_;
     std::string schema_;
+    std::string conflictWherePredicate_;
 };
 } // namespace
 
@@ -579,5 +637,12 @@ std::shared_ptr<CellUpdatePlannerRegistry> createDefaultCellUpdatePlannerRegistr
                                   kTableMinioBySlot.at(defaultTableName),
                                   "tool_id",
                                   "public"));
+    registry->registerPlanner("details_catalog",
+                              std::make_shared<ImageSlotsUpdatePlanner>(
+                                  "details_catalog",
+                                  kTableMinioBySlot.at("details_catalog"),
+                                  "detail_id",
+                                  "public",
+                                  " WHERE is_deleted = false"));
     return registry;
 }

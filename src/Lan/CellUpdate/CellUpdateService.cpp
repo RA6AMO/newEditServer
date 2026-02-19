@@ -11,6 +11,7 @@
 #include <optional>
 #include <sstream>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace
 {
@@ -242,6 +243,37 @@ drogon::Task<WriteResult> CellUpdateService::update(const CellUpdateController::
             (void)minioClient.deleteObject(obj.bucket, obj.objectKey);
         }
         std::rethrow_exception(eptr);
+    }
+
+    // Удаляем из MinIO старые объекты изображений, заменённые при upsert (не удаляем только что загруженные).
+    if (runtimeExtra.isMember("oldImageKeys") && runtimeExtra["oldImageKeys"].isArray())
+    {
+        std::unordered_set<std::string> uploadedSet;
+        for (const auto &obj : uploadedObjects)
+        {
+            uploadedSet.insert(obj.bucket + "/" + obj.objectKey);
+        }
+        for (const auto &item : runtimeExtra["oldImageKeys"])
+        {
+            if (!item.isObject() || !item.isMember("bucket") || !item.isMember("objectKey"))
+            {
+                continue;
+            }
+            std::string b = item["bucket"].asString();
+            std::string k = item["objectKey"].asString();
+            if (k.empty())
+            {
+                continue;
+            }
+            if (uploadedSet.count(b + "/" + k) != 0)
+            {
+                continue;
+            }
+            if (!minioClient.deleteObject(b, k))
+            {
+                Logger::instance().error("CellUpdateService: failed to delete old image object bucket=" + b + " key=" + k);
+            }
+        }
     }
 
     WriteResult result;

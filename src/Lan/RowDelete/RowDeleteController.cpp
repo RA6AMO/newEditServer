@@ -2,6 +2,7 @@
 #include "Lan/allTableList.h"
 #include "Loger/Logger.h"
 
+#include <drogon/drogon.h>
 #include <json/reader.h>
 
 #include <cctype>
@@ -149,10 +150,32 @@ drogon::Task<drogon::HttpResponsePtr> RowDeleteController::deleteRow(drogon::Htt
             co_return makeErrorResponse("bad_request", "Invalid request: rowId must be positive", k400BadRequest);
         }
 
-        const std::string sql =
-            "UPDATE public." + quoteIdent(baseTable) + " SET is_deleted = TRUE, deleted_at = now() WHERE id = $1";
         auto dbClient = app().getDbClient("default");
-        co_await dbClient->execSqlCoro(sql, parsed.rowId);
+        if (baseTable == "details_catalog")
+        {
+            // Атомарно: soft delete детали и каскадно — всех чертежей (позже добавить tech_process).
+            // Так purger и клиент видят согласованное состояние.
+            auto trans = co_await dbClient->newTransactionCoro();
+            auto b1 = (*trans << "UPDATE public.details_catalog SET is_deleted = TRUE, deleted_at = now() WHERE id = $1");
+            b1 << parsed.rowId;
+            const auto detailUpdateRes = co_await drogon::orm::internal::SqlAwaiter(std::move(b1));
+            if (detailUpdateRes.affectedRows() == 0)
+            {
+                trans->rollback();
+                co_return makeErrorResponse("not_found",
+                                            "Row not found",
+                                            k404NotFound);
+            }
+            auto b2 = (*trans << "UPDATE public.blueprint_details SET is_deleted = TRUE, deleted_at = now() WHERE detail_id = $1");
+            b2 << parsed.rowId;
+            (void)co_await drogon::orm::internal::SqlAwaiter(std::move(b2));
+        }
+        else
+        {
+            const std::string sql =
+                "UPDATE public." + quoteIdent(baseTable) + " SET is_deleted = TRUE, deleted_at = now() WHERE id = $1";
+            co_await dbClient->execSqlCoro(sql, parsed.rowId);
+        }
 
         Logger::instance().info("RowDeleteController: soft deleted " + baseTable + " id=" + std::to_string(parsed.rowId));
         co_return makeSuccessResponse(parsed.rowId);
@@ -210,16 +233,38 @@ drogon::Task<drogon::HttpResponsePtr> RowDeleteController::restoreRow(drogon::Ht
             co_return makeErrorResponse("bad_request", "Invalid request: rowId must be positive", k400BadRequest);
         }
 
-        const std::string sql =
-            "UPDATE public." + quoteIdent(baseTable) +
-            " SET is_deleted = FALSE, deleted_at = NULL WHERE id = $1 AND is_deleted = TRUE";
         auto dbClient = app().getDbClient("default");
-        const auto result = co_await dbClient->execSqlCoro(sql, parsed.rowId);
-        if (result.affectedRows() == 0)
+        if (baseTable == "details_catalog")
         {
-            co_return makeErrorResponse("not_found",
-                                        "Row not found or not deleted",
-                                        k404NotFound);
+            // Восстанавливаем детей до родителя: иначе деталь «оживёт» без чертежей до следующего шага.
+            auto trans = co_await dbClient->newTransactionCoro();
+            auto b1 = (*trans << "UPDATE public.blueprint_details SET is_deleted = FALSE, deleted_at = NULL WHERE detail_id = $1 AND is_deleted = TRUE");
+            b1 << parsed.rowId;
+            (void)co_await drogon::orm::internal::SqlAwaiter(std::move(b1));
+            auto b2 = (*trans << "UPDATE public.details_catalog SET is_deleted = FALSE, deleted_at = NULL WHERE id = $1 AND is_deleted = TRUE");
+            b2 << parsed.rowId;
+            const auto result = co_await drogon::orm::internal::SqlAwaiter(std::move(b2));
+            if (result.affectedRows() == 0)
+            {
+                // Явный rollback перед ранним выходом защищает от частичного restore детей.
+                trans->rollback();
+                co_return makeErrorResponse("not_found",
+                                            "Row not found or not deleted",
+                                            k404NotFound);
+            }
+        }
+        else
+        {
+            const std::string sql =
+                "UPDATE public." + quoteIdent(baseTable) +
+                " SET is_deleted = FALSE, deleted_at = NULL WHERE id = $1 AND is_deleted = TRUE";
+            const auto result = co_await dbClient->execSqlCoro(sql, parsed.rowId);
+            if (result.affectedRows() == 0)
+            {
+                co_return makeErrorResponse("not_found",
+                                            "Row not found or not deleted",
+                                            k404NotFound);
+            }
         }
 
         Logger::instance().info("RowDeleteController: restored " + baseTable + " id=" + std::to_string(parsed.rowId));

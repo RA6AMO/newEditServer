@@ -172,8 +172,10 @@ drogon::Task<drogon::HttpResponsePtr> RowController::addBlueprint(drogon::HttpRe
         auto dbClient = drogon::app().getDbClient("default");
         auto trans = co_await dbClient->newTransactionCoro();
 
+        std::string oldBucket;
+        std::string oldObjectKey;
         {
-            auto binder = (*trans << "SELECT id FROM public.blueprint_details WHERE id = $1 AND detail_id = $2 AND is_deleted = false");
+            auto binder = (*trans << "SELECT id, bucket, object_key FROM public.blueprint_details WHERE id = $1 AND detail_id = $2 AND is_deleted = false");
             binder << *blueprintIdOpt << *detailIdOpt;
             const auto result = co_await drogon::orm::internal::SqlAwaiter(std::move(binder));
             if (result.empty())
@@ -182,6 +184,14 @@ drogon::Task<drogon::HttpResponsePtr> RowController::addBlueprint(drogon::HttpRe
                 details["detailId"] = static_cast<Json::Int64>(*detailIdOpt);
                 details["blueprintId"] = static_cast<Json::Int64>(*blueprintIdOpt);
                 co_return makeJsonResponse(makeErrorObj("not_found", "Blueprint not found for detailId", details), k404NotFound);
+            }
+            if (!result[0]["bucket"].isNull())
+            {
+                oldBucket = result[0]["bucket"].as<std::string>();
+            }
+            if (!result[0]["object_key"].isNull())
+            {
+                oldObjectKey = result[0]["object_key"].as<std::string>();
             }
         }
 
@@ -275,6 +285,13 @@ drogon::Task<drogon::HttpResponsePtr> RowController::addBlueprint(drogon::HttpRe
         if (updateRes.affectedRows() == 0)
         {
             throw std::runtime_error("Blueprint row vanished during update");
+        }
+
+        // Удаляем из MinIO старый файл чертежа, если он был и отличается от нового.
+        if (!oldObjectKey.empty() && (oldBucket != bucket || oldObjectKey != objectKey))
+        {
+            std::string ob = oldBucket.empty() ? minioPlugin->minioConfig().bucket : oldBucket;
+            (void)minio.deleteObject(ob, oldObjectKey);
         }
 
         Json::Value root(Json::objectValue);

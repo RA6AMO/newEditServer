@@ -6,6 +6,7 @@
 #include <json/json.h>
 
 #include <memory>
+#include <vector>
 
 class SoftDeletePurgerPlugin : public drogon::Plugin<SoftDeletePurgerPlugin>
 {
@@ -16,6 +17,9 @@ public:
     drogon::Task<int> runOnce();
 
 private:
-    std::shared_ptr<SoftDeletePurger> purger_;
+    std::shared_ptr<RowDeleteService> deleteService_;
+    /// Несколько purger'ов (по одному на таблицу). Порядок не влияет на FK для milling_tool_catalog и details_catalog;
+    /// при добавлении purger для blueprint_details его можно ставить перед details_catalog.
+    std::vector<std::shared_ptr<SoftDeletePurger>> purgers_;
     trantor::TimerId timerId_{trantor::InvalidTimerId};
 };
