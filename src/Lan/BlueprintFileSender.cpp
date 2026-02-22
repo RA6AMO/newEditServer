@@ -1,4 +1,5 @@
 #include "Lan/BlueprintFileSender.h"
+#include "Lan/BlueprintSelector.h"
 
 #include <drogon/drogon.h>
 #include <drogon/orm/DbClient.h>
@@ -147,6 +148,16 @@ std::string basenameFromKey(const std::string &objectKey)
     return name;
 }
 
+std::string extensionFromFilename(const std::string &filename)
+{
+    const auto pos = filename.find_last_of('.');
+    if (pos == std::string::npos || pos + 1 >= filename.size())
+    {
+        return std::string();
+    }
+    return filename.substr(pos + 1);
+}
+
 std::string normalizeMime(const std::string &dbMime, const std::string &storageMime)
 {
     if (!dbMime.empty())
@@ -158,118 +169,6 @@ std::string normalizeMime(const std::string &dbMime, const std::string &storageM
         return storageMime;
     }
     return "application/octet-stream";
-}
-
-struct BlueprintFileMeta
-{
-    int64_t id{};
-    std::string bucket;
-    std::string objectKey;
-    std::string filenameOriginal;
-    std::string mimeType;
-};
-
-// Внутренний выбор главного чертежа: status priority + max version_num.
-drogon::Task<std::optional<BlueprintFileMeta>> selectMainBlueprintByDetailId(
-    const std::shared_ptr<drogon::orm::DbClient> &dbClient,
-    int64_t detailId)
-{
-    const std::string sql =
-        "SELECT id, global_id, bucket, object_key, filename_original, mime_type "
-        "FROM public.blueprint_details "
-        "WHERE detail_id = $1 "
-        "  AND is_deleted = false "
-        "  AND bucket IS NOT NULL "
-        "  AND object_key IS NOT NULL "
-        "  AND bucket <> '' "
-        "  AND object_key <> '' "
-        "ORDER BY "
-        "  CASE status "
-        "    WHEN 'утвержден' THEN 1 "
-        "    WHEN 'архив' THEN 2 "
-        "    WHEN 'на согласовании' THEN 3 "
-        "    WHEN 'черновик' THEN 4 "
-        "    ELSE 5 "
-        "  END ASC, "
-        "  version_num DESC, "
-        "  id DESC "
-        "LIMIT 1";
-
-    auto binder = (*dbClient << sql);
-    binder << detailId;
-    const auto result = co_await drogon::orm::internal::SqlAwaiter(std::move(binder));
-    if (result.empty())
-    {
-        co_return std::nullopt;
-    }
-
-    BlueprintFileMeta meta;
-    const auto &r = result[0];
-    meta.id = r["id"].as<int64_t>();
-    meta.globalId = r["global_id"].as<int64_t>();
-    if (!r["bucket"].isNull())
-    {
-        meta.bucket = r["bucket"].as<std::string>();
-    }
-    if (!r["object_key"].isNull())
-    {
-        meta.objectKey = r["object_key"].as<std::string>();
-    }
-    if (!r["filename_original"].isNull())
-    {
-        meta.filenameOriginal = r["filename_original"].as<std::string>();
-    }
-    if (!r["mime_type"].isNull())
-    {
-        meta.mimeType = r["mime_type"].as<std::string>();
-    }
-    co_return meta;
-}
-
-drogon::Task<std::optional<BlueprintFileMeta>> selectBlueprintByGlobalId(
-    const std::shared_ptr<drogon::orm::DbClient> &dbClient,
-    int64_t blueprintGlobalId)
-{
-    const std::string sql =
-        "SELECT id, global_id, bucket, object_key, filename_original, mime_type "
-        "FROM public.blueprint_details "
-        "WHERE global_id = $1 "
-        "  AND is_deleted = false "
-        "  AND bucket IS NOT NULL "
-        "  AND object_key IS NOT NULL "
-        "  AND bucket <> '' "
-        "  AND object_key <> '' "
-        "LIMIT 1";
-
-    auto binder = (*dbClient << sql);
-    binder << blueprintGlobalId;
-    const auto result = co_await drogon::orm::internal::SqlAwaiter(std::move(binder));
-    if (result.empty())
-    {
-        co_return std::nullopt;
-    }
-
-    BlueprintFileMeta meta;
-    const auto &r = result[0];
-    meta.id = r["id"].as<int64_t>();
-    meta.globalId = r["global_id"].as<int64_t>();
-    if (!r["bucket"].isNull())
-    {
-        meta.bucket = r["bucket"].as<std::string>();
-    }
-    if (!r["object_key"].isNull())
-    {
-        meta.objectKey = r["object_key"].as<std::string>();
-    }
-    if (!r["filename_original"].isNull())
-    {
-        meta.filenameOriginal = r["filename_original"].as<std::string>();
-    }
-    if (!r["mime_type"].isNull())
-    {
-        meta.mimeType = r["mime_type"].as<std::string>();
-    }
-    co_return meta;
 }
 } // namespace
 
@@ -327,6 +226,7 @@ drogon::Task<drogon::HttpResponsePtr> BlueprintFileSender::getBlueprintFile(drog
     }
     const int64_t globalId = *globalIdOpt;
     const bool detail = rootReq["detail"].asBool();
+    const bool isCopy = rootReq.isMember("copy") && rootReq["copy"].isBool() && rootReq["copy"].asBool();
 
     std::optional<BlueprintFileMeta> chosenMeta;
     try
@@ -417,6 +317,15 @@ drogon::Task<drogon::HttpResponsePtr> BlueprintFileSender::getBlueprintFile(drog
     resp->setContentTypeString(mime);
     resp->addHeader("Content-Disposition", "attachment; filename=\"" + filename + "\"");
     resp->addHeader("Global-Id-For-Blueprint", std::to_string(chosenMeta->globalId));
+    const std::string ext = extensionFromFilename(filename);
+    if (!ext.empty())
+    {
+        resp->addHeader("X-File-Extension", ext);
+    }
+    if (isCopy)
+    {
+        resp->addHeader("X-Blueprint-Copy", "true");
+    }
     if (!bytes.empty())
     {
         resp->setBody(std::string(reinterpret_cast<const char *>(bytes.data()), bytes.size()));

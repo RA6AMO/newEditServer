@@ -80,6 +80,16 @@ std::string quoteIdent(const std::string &s)
     return "\"" + s + "\"";
 }
 
+std::string extensionFromFilename(const std::string &filename)
+{
+    const auto pos = filename.find_last_of('.');
+    if (pos == std::string::npos || pos + 1 >= filename.size())
+    {
+        return std::string();
+    }
+    return filename.substr(pos + 1);
+}
+
 std::string basenameFromKey(const std::string &objectKey)
 {
     const auto pos = objectKey.find_last_of('/');
@@ -213,6 +223,14 @@ void appendBinaryPart(std::string &body,
     body += "Content-Disposition: attachment; filename=\"";
     body += filename;
     body += "\"\r\n";
+
+    const std::string ext = extensionFromFilename(filename);
+    if (!ext.empty())
+    {
+        body += "X-File-Extension: ";
+        body += ext;
+        body += "\r\n";
+    }
 
     body += "X-Row-Id: ";
     body += std::to_string(rowId);

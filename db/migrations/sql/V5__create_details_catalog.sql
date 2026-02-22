@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS public.details_catalog (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 
     CONSTRAINT details_catalog_global_id_uniq UNIQUE (global_id),
+    CONSTRAINT details_catalog_id_global_id_uniq UNIQUE (id, global_id),
     CONSTRAINT details_catalog_part_number_uniq UNIQUE (part_number),
     CONSTRAINT details_catalog_global_id_fk
       FOREIGN KEY (global_id)

@@ -10,7 +10,9 @@ CREATE TABLE IF NOT EXISTS public.blueprint_details (
     global_id BIGINT NOT NULL,
 
     -- detail_id: ссылка на деталь
-    detail_id BIGINT NOT NULL REFERENCES public.details_catalog(id) ON DELETE CASCADE,
+    detail_id BIGINT NOT NULL,
+    -- detail_global_id: глобальный идентификатор детали из details_catalog
+    detail_global_id BIGINT NOT NULL,
 
     -- базовая идентификация blueprint-записи
     blueprint_code TEXT NULL,
@@ -41,6 +43,11 @@ CREATE TABLE IF NOT EXISTS public.blueprint_details (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 
     CONSTRAINT blueprint_details_global_id_uniq UNIQUE (global_id),
+    CONSTRAINT blueprint_details_detail_pair_fk
+      FOREIGN KEY (detail_id, detail_global_id)
+      REFERENCES public.details_catalog(id, global_id)
+      ON DELETE CASCADE
+      ON UPDATE CASCADE,
     CONSTRAINT blueprint_details_global_id_fk
       FOREIGN KEY (global_id)
       REFERENCES public.global_object_registry(global_id),
@@ -54,6 +61,9 @@ CREATE TABLE IF NOT EXISTS public.blueprint_details (
 
 CREATE INDEX IF NOT EXISTS idx_blueprint_details_detail_id
     ON public.blueprint_details (detail_id);
+
+CREATE INDEX IF NOT EXISTS idx_blueprint_details_detail_pair
+    ON public.blueprint_details (detail_id, detail_global_id);
 
 CREATE INDEX IF NOT EXISTS idx_blueprint_details_detail_status
     ON public.blueprint_details (detail_id, status);
@@ -106,6 +116,46 @@ CREATE TRIGGER trg_sync_blueprint_details_to_registry
 BEFORE INSERT OR DELETE ON public.blueprint_details
 FOR EACH ROW
 EXECUTE FUNCTION public.sync_blueprint_details_to_registry();
+
+-- Trigger function: sync_blueprint_details_detail_global_id
+-- Что делает:
+-- - BEFORE INSERT/UPDATE подтягивает global_id детали из details_catalog по detail_id.
+-- - Если detail_global_id не передан, подставляет корректное значение автоматически.
+-- - Если передан и не совпадает с details_catalog.global_id, выбрасывает ошибку.
+CREATE OR REPLACE FUNCTION public.sync_blueprint_details_detail_global_id()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  v_detail_global_id BIGINT;
+BEGIN
+  SELECT d.global_id
+    INTO v_detail_global_id
+    FROM public.details_catalog d
+   WHERE d.id = NEW.detail_id;
+
+  IF v_detail_global_id IS NULL THEN
+    RAISE EXCEPTION 'detail_id % not found in details_catalog', NEW.detail_id;
+  END IF;
+
+  IF NEW.detail_global_id IS NULL THEN
+    NEW.detail_global_id := v_detail_global_id;
+  ELSIF NEW.detail_global_id <> v_detail_global_id THEN
+    RAISE EXCEPTION
+      'detail_global_id % does not match details_catalog.global_id % for detail_id %',
+      NEW.detail_global_id, v_detail_global_id, NEW.detail_id;
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_sync_blueprint_details_detail_global_id ON public.blueprint_details;
+
+CREATE TRIGGER trg_sync_blueprint_details_detail_global_id
+BEFORE INSERT OR UPDATE OF detail_id, detail_global_id ON public.blueprint_details
+FOR EACH ROW
+EXECUTE FUNCTION public.sync_blueprint_details_detail_global_id();
 
 -- Trigger function: sync_blueprint_details_count
 -- Что делает:

@@ -1,6 +1,7 @@
 #include "Lan/CellUpdate/CellUpdateController.h"
 #include "Lan/CellUpdate/CellUpdateErrors.h"
 #include "Lan/CellUpdate/CellUpdateService.h"
+#include "Lan/BlueprintSelector.h"
 #include "Loger/Logger.h"
 #include "Storage/MinioPlugin.h"
 
@@ -209,39 +210,40 @@ drogon::Task<drogon::HttpResponsePtr> CellUpdateController::updateBlueprint(drog
             LOG_ERROR("updateBlueprint: invalid or missing global_id (required, must be positive)");
             co_return makeErrorResponse("bad_request", "Invalid payload: global_id is required and must be positive", k400BadRequest);
         }
-        const int64_t globalId = *globalIdOpt;
+        const int64_t detailGlobalId = *globalIdOpt;
 
         const Json::Value draft = payload.isMember("draft") && payload["draft"].isObject()
                                       ? payload["draft"]
                                       : Json::Value(Json::objectValue);
 
         auto dbClient = app().getDbClient("default");
-        int64_t blueprintId = 0;
         int64_t detailId = 0;
-        std::string oldBucket;
-        std::string oldObjectKey;
         {
-            auto binder = (*dbClient << "SELECT id, detail_id, bucket, object_key FROM public.blueprint_details WHERE global_id = $1 AND is_deleted = false");
-            binder << globalId;
-            const auto result = co_await orm::internal::SqlAwaiter(std::move(binder));
-            if (result.empty())
+            auto binder = (*dbClient << "SELECT id FROM public.details_catalog WHERE global_id = $1 AND is_deleted = false");
+            binder << detailGlobalId;
+            const auto detailResult = co_await orm::internal::SqlAwaiter(std::move(binder));
+            if (detailResult.empty())
             {
-                LOG_ERROR(std::string("updateBlueprint: blueprint not found for global_id=") + std::to_string(globalId));
+                LOG_ERROR(std::string("updateBlueprint: detail not found for global_id=") + std::to_string(detailGlobalId));
                 Json::Value details(Json::objectValue);
-                details["globalId"] = static_cast<Json::Int64>(globalId);
-                co_return makeJsonResponse(makeErrorObj("not_found", "Blueprint not found for global_id", details), k404NotFound);
+                details["globalId"] = static_cast<Json::Int64>(detailGlobalId);
+                co_return makeJsonResponse(makeErrorObj("not_found", "Detail not found for global_id", details), k404NotFound);
             }
-            blueprintId = result[0]["id"].as<int64_t>();
-            detailId = result[0]["detail_id"].as<int64_t>();
-            if (!result[0]["bucket"].isNull())
-            {
-                oldBucket = result[0]["bucket"].as<std::string>();
-            }
-            if (!result[0]["object_key"].isNull())
-            {
-                oldObjectKey = result[0]["object_key"].as<std::string>();
-            }
+            detailId = detailResult[0]["id"].as<int64_t>();
         }
+
+        const auto metaOpt = co_await selectMainBlueprintByDetailIdIncludingBootstrap(dbClient, detailId);
+        if (!metaOpt)
+        {
+            LOG_ERROR(std::string("updateBlueprint: no blueprint found for detail global_id=") + std::to_string(detailGlobalId));
+            Json::Value details(Json::objectValue);
+            details["globalId"] = static_cast<Json::Int64>(detailGlobalId);
+            co_return makeJsonResponse(makeErrorObj("not_found", "No blueprint found for detail", details), k404NotFound);
+        }
+        const BlueprintFileMeta &meta = *metaOpt;
+        const int64_t blueprintId = meta.id;
+        const std::string oldBucket = meta.bucket;
+        const std::string oldObjectKey = meta.objectKey;
 
         const auto content = fileIt->second.fileContent();
         std::vector<uint8_t> fileData(content.begin(), content.end());
@@ -340,7 +342,7 @@ drogon::Task<drogon::HttpResponsePtr> CellUpdateController::updateBlueprint(drog
 
         Json::Value root(Json::objectValue);
         root["ok"] = true;
-        root["data"]["global_id"] = static_cast<Json::Int64>(globalId);
+        root["data"]["global_id"] = static_cast<Json::Int64>(meta.globalId);
         co_return makeJsonResponse(root, k200OK);
     }
     catch (const std::exception &e)

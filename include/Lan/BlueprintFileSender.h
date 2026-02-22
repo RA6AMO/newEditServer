@@ -13,6 +13,7 @@
 ///
 /// detail=true  -> global_id детали, выбрать главный чертеж по приоритету статусов
 /// detail=false -> global_id чертежа, вернуть указанный чертеж
+/// copy=true -> в ответе заголовок X-Blueprint-Copy: true
 class BlueprintFileSender : public drogon::HttpController<BlueprintFileSender>
 {
 public:
