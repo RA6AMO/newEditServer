@@ -17,6 +17,7 @@ public:
     METHOD_LIST_BEGIN
     ADD_METHOD_TO(RowController::addRow, "/row/addRow", drogon::Post);
     ADD_METHOD_TO(RowController::addBlueprint, "/row/addBlueprint", drogon::Post);
+    ADD_METHOD_TO(RowController::createBlueprintWithFile, "/blueprint/details/create-with-file", drogon::Post);
     ADD_METHOD_TO(RowController::addTechProcess, "/row/addTechProcess", drogon::Post);
     METHOD_LIST_END
 
@@ -31,6 +32,7 @@ public:
     /// Основной метод обработки создания записи
     drogon::Task<drogon::HttpResponsePtr> addRow(drogon::HttpRequestPtr req);
     drogon::Task<drogon::HttpResponsePtr> addBlueprint(drogon::HttpRequestPtr req);
+    drogon::Task<drogon::HttpResponsePtr> createBlueprintWithFile(drogon::HttpRequestPtr req);
     drogon::Task<drogon::HttpResponsePtr> addTechProcess(drogon::HttpRequestPtr req);
 
 private:

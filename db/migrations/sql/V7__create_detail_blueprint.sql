@@ -15,10 +15,11 @@ CREATE TABLE IF NOT EXISTS public.blueprint_details (
     detail_global_id BIGINT NOT NULL,
 
     -- базовая идентификация blueprint-записи
-    blueprint_code TEXT NULL,
-    blueprint_name TEXT NULL,
+    -- blue_code синхронизируется с details_catalog.part_number для detail_id
+    blue_code TEXT NOT NULL,
+    blue_name TEXT NULL,
     revision TEXT NOT NULL,
-    version_num INTEGER NOT NULL DEFAULT 1,
+    blueprint_version_num INTEGER NOT NULL DEFAULT 1,
     status TEXT NOT NULL DEFAULT 'черновик',
 
     -- ссылка на файл в MinIO
@@ -48,11 +49,16 @@ CREATE TABLE IF NOT EXISTS public.blueprint_details (
       REFERENCES public.details_catalog(id, global_id)
       ON DELETE CASCADE
       ON UPDATE CASCADE,
+    CONSTRAINT blueprint_details_detail_part_number_fk
+      FOREIGN KEY (detail_id, blue_code)
+      REFERENCES public.details_catalog(id, part_number)
+      ON DELETE CASCADE
+      ON UPDATE CASCADE,
     CONSTRAINT blueprint_details_global_id_fk
       FOREIGN KEY (global_id)
       REFERENCES public.global_object_registry(global_id),
     CONSTRAINT blueprint_details_version_positive_chk
-      CHECK (version_num > 0),
+      CHECK (blueprint_version_num > 0),
     CONSTRAINT blueprint_details_file_size_nonnegative_chk
       CHECK (size_bytes IS NULL OR size_bytes >= 0),
     CONSTRAINT blueprint_details_dates_chk
@@ -120,6 +126,7 @@ EXECUTE FUNCTION public.sync_blueprint_details_to_registry();
 -- Trigger function: sync_blueprint_details_detail_global_id
 -- Что делает:
 -- - BEFORE INSERT/UPDATE подтягивает global_id детали из details_catalog по detail_id.
+-- - Одновременно подтягивает part_number детали и синхронизирует его в blue_code.
 -- - Если detail_global_id не передан, подставляет корректное значение автоматически.
 -- - Если передан и не совпадает с details_catalog.global_id, выбрасывает ошибку.
 CREATE OR REPLACE FUNCTION public.sync_blueprint_details_detail_global_id()
@@ -128,9 +135,10 @@ LANGUAGE plpgsql
 AS $$
 DECLARE
   v_detail_global_id BIGINT;
+  v_part_number TEXT;
 BEGIN
-  SELECT d.global_id
-    INTO v_detail_global_id
+  SELECT d.global_id, d.part_number
+    INTO v_detail_global_id, v_part_number
     FROM public.details_catalog d
    WHERE d.id = NEW.detail_id;
 
@@ -146,6 +154,9 @@ BEGIN
       NEW.detail_global_id, v_detail_global_id, NEW.detail_id;
   END IF;
 
+  -- Синхронизируем blue_code с part_number детали из details_catalog.
+  NEW.blue_code := v_part_number;
+
   RETURN NEW;
 END;
 $$;
@@ -153,7 +164,7 @@ $$;
 DROP TRIGGER IF EXISTS trg_sync_blueprint_details_detail_global_id ON public.blueprint_details;
 
 CREATE TRIGGER trg_sync_blueprint_details_detail_global_id
-BEFORE INSERT OR UPDATE OF detail_id, detail_global_id ON public.blueprint_details
+BEFORE INSERT OR UPDATE OF detail_id, detail_global_id, blue_code ON public.blueprint_details
 FOR EACH ROW
 EXECUTE FUNCTION public.sync_blueprint_details_detail_global_id();
 

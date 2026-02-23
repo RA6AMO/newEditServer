@@ -644,5 +644,11 @@ std::shared_ptr<CellUpdatePlannerRegistry> createDefaultCellUpdatePlannerRegistr
                                   "detail_id",
                                   "public",
                                   " WHERE is_deleted = false"));
+    registry->registerPlanner("blueprint_details",
+                              std::make_shared<ImageSlotsUpdatePlanner>(
+                                  "blueprint_details",
+                                  "",
+                                  "",
+                                  "public"));
     return registry;
 }

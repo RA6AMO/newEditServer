@@ -32,3 +32,8 @@ drogon::Task<std::optional<BlueprintFileMeta>> selectMainBlueprintByDetailIdIncl
 drogon::Task<std::optional<BlueprintFileMeta>> selectBlueprintByGlobalId(
     const std::shared_ptr<drogon::orm::DbClient> &dbClient,
     int64_t blueprintGlobalId);
+
+/// Выдача конкретного чертежа по global_id, включая soft-deleted.
+drogon::Task<std::optional<BlueprintFileMeta>> selectBlueprintByGlobalIdIncludingSoftDeleted(
+    const std::shared_ptr<drogon::orm::DbClient> &dbClient,
+    int64_t blueprintGlobalId);

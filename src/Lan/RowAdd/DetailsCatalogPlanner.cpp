@@ -606,15 +606,14 @@ RowWritePlan DetailsCatalogPlanner::buildWritePlan(int64_t rowId,
             {
                 const std::string sql =
                     "INSERT INTO public.blueprint_details "
-                    "(detail_id, blueprint_code, blueprint_name, revision, status, notes) "
-                    "VALUES ($1, $2, $3, $4, $5, $6) RETURNING id";
+                    "(detail_id, blue_code, blue_name, revision, status) "
+                    "VALUES ($1, $2, $3, $4, $5) RETURNING id";
                 auto binder = (*trans << sql);
                 binder << rowId;
                 binder << dbName;
                 binder << dbName;
                 binder << "bootstrap";
                 binder << "черновик";
-                binder << ("bootstrap correlationId=" + correlationId);
                 const auto r = co_await drogon::orm::internal::SqlAwaiter(std::move(binder));
                 if (r.empty())
                 {
@@ -646,15 +645,14 @@ RowWritePlan DetailsCatalogPlanner::buildWritePlan(int64_t rowId,
             {
                 const std::string sql =
                     "INSERT INTO public.tech_process_catalog "
-                    "(detail_id, process_code, name, process_kind, status, notes) "
-                    "VALUES ($1, $2, $3, $4, $5, $6) RETURNING id";
+                    "(detail_id, process_code, name, process_kind, status) "
+                    "VALUES ($1, $2, $3, $4, $5) RETURNING id";
                 auto binder = (*trans << sql);
                 binder << rowId;
                 binder << dbName;
                 binder << ("TP " + dbName);
                 binder << "main";
                 binder << "черновик";
-                binder << "bootstrap stub";
                 const auto r = co_await drogon::orm::internal::SqlAwaiter(std::move(binder));
                 if (r.empty())
                 {

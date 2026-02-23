@@ -187,7 +187,7 @@ drogon::Task<drogon::HttpResponsePtr> BlueprintFileSender::getBlueprintFile(drog
         const auto httpCode = TokenValidator::toHttpCode(status);
         const std::string msg = TokenValidator::toError(status);
         const std::string code = (httpCode == k401Unauthorized) ? "unauthorized" : "internal";
-        LOG_WARNING(std::string("BlueprintFileSender: auth failed from ") + peerIp + " code=" + code + " message=" + msg);
+        LOG_ERROR(std::string("BlueprintFileSender: auth failed from ") + peerIp + " code=" + code + " message=" + msg);
         co_return makeJsonResponse(makeErrorMessage(msg), httpCode);
     }
 
@@ -196,43 +196,104 @@ drogon::Task<drogon::HttpResponsePtr> BlueprintFileSender::getBlueprintFile(drog
         const std::string body(req->body());
         if (body.empty())
         {
-            LOG_WARNING(std::string("BlueprintFileSender: empty body from ") + peerIp);
+            LOG_ERROR(std::string("BlueprintFileSender: empty body from ") + peerIp);
             co_return makeJsonResponse(makeErrorMessage("Empty request body"), k400BadRequest);
         }
         Json::Reader reader;
         if (!reader.parse(body, rootReq) || !rootReq.isObject())
         {
-            LOG_WARNING(std::string("BlueprintFileSender: invalid JSON body from ") + peerIp);
+            LOG_ERROR(std::string("BlueprintFileSender: invalid JSON body from ") + peerIp);
             co_return makeJsonResponse(makeErrorMessage("Invalid JSON body"), k400BadRequest);
         }
     }
 
-    if (!rootReq.isMember("global_id"))
+    if (rootReq.isMember("is_specific_drawing") && !rootReq["is_specific_drawing"].isBool())
     {
-        LOG_WARNING(std::string("BlueprintFileSender: missing global_id from ") + peerIp);
-        co_return makeJsonResponse(makeErrorMessage("Missing global_id"), k400BadRequest);
+        LOG_ERROR(std::string("BlueprintFileSender: invalid is_specific_drawing from ") + peerIp);
+        co_return makeJsonResponse(makeErrorMessage("Invalid is_specific_drawing"), k400BadRequest);
     }
-    if (!rootReq.isMember("detail") || !rootReq["detail"].isBool())
+    const bool isSpecificDrawing =
+        rootReq.isMember("is_specific_drawing") && rootReq["is_specific_drawing"].isBool() &&
+        rootReq["is_specific_drawing"].asBool();
+    const bool isCopy = rootReq.isMember("copy") && rootReq["copy"].isBool() && rootReq["copy"].asBool();
+
+    std::optional<int64_t> globalIdOpt;
+    if (rootReq.isMember("global_id"))
     {
-        LOG_WARNING(std::string("BlueprintFileSender: missing/invalid detail flag from ") + peerIp);
-        co_return makeJsonResponse(makeErrorMessage("Missing or invalid detail flag"), k400BadRequest);
+        globalIdOpt = parsePositiveInt64(rootReq["global_id"]);
+        if (!globalIdOpt.has_value())
+        {
+            LOG_ERROR(std::string("BlueprintFileSender: invalid global_id from ") + peerIp);
+            co_return makeJsonResponse(makeErrorMessage("Invalid global_id"), k400BadRequest);
+        }
     }
 
-    const auto globalIdOpt = parsePositiveInt64(rootReq["global_id"]);
-    if (!globalIdOpt.has_value())
+    std::optional<int64_t> specificBlueprintGlobalIdOpt;
+    if (isSpecificDrawing)
     {
-        LOG_WARNING(std::string("BlueprintFileSender: invalid global_id from ") + peerIp);
-        co_return makeJsonResponse(makeErrorMessage("Invalid global_id"), k400BadRequest);
+        if (!rootReq.isMember("blueprint_global_id"))
+        {
+            LOG_ERROR(std::string("BlueprintFileSender: missing blueprint_global_id from ") + peerIp);
+            co_return makeJsonResponse(makeErrorMessage("Missing blueprint_global_id"), k400BadRequest);
+        }
+        specificBlueprintGlobalIdOpt = parsePositiveInt64(rootReq["blueprint_global_id"]);
+        if (!specificBlueprintGlobalIdOpt.has_value())
+        {
+            LOG_ERROR(std::string("BlueprintFileSender: invalid blueprint_global_id from ") + peerIp);
+            co_return makeJsonResponse(makeErrorMessage("Invalid blueprint_global_id"), k400BadRequest);
+        }
     }
-    const int64_t globalId = *globalIdOpt;
-    const bool detail = rootReq["detail"].asBool();
-    const bool isCopy = rootReq.isMember("copy") && rootReq["copy"].isBool() && rootReq["copy"].asBool();
+    else
+    {
+        if (!globalIdOpt.has_value())
+        {
+            LOG_ERROR(std::string("BlueprintFileSender: missing global_id from ") + peerIp);
+            co_return makeJsonResponse(makeErrorMessage("Missing global_id"), k400BadRequest);
+        }
+        if (!rootReq.isMember("detail") || !rootReq["detail"].isBool())
+        {
+            LOG_ERROR(std::string("BlueprintFileSender: missing/invalid detail flag from ") + peerIp);
+            co_return makeJsonResponse(makeErrorMessage("Missing or invalid detail flag"), k400BadRequest);
+        }
+    }
+    const int64_t globalId = globalIdOpt.value_or(0);
+    const bool detail = !isSpecificDrawing && rootReq["detail"].asBool();
 
     std::optional<BlueprintFileMeta> chosenMeta;
     try
     {
         auto dbClient = app().getDbClient("default");
-        if (detail)
+        if (isSpecificDrawing)
+        {
+            chosenMeta = co_await selectBlueprintByGlobalIdIncludingSoftDeleted(dbClient, *specificBlueprintGlobalIdOpt);
+            if (!chosenMeta.has_value())
+            {
+                LOG_ERROR(std::string("BlueprintFileSender: blueprint not found by blueprint_global_id=") +
+                          std::to_string(*specificBlueprintGlobalIdOpt));
+                co_return makeJsonResponse(makeErrorMessage("Blueprint file not found"), k404NotFound);
+            }
+
+            if (globalIdOpt.has_value())
+            {
+                int64_t detailId = 0;
+                auto binder = (*dbClient << "SELECT id FROM public.details_catalog WHERE global_id = $1 AND is_deleted = false");
+                binder << *globalIdOpt;
+                const auto detailResult = co_await drogon::orm::internal::SqlAwaiter(std::move(binder));
+                if (detailResult.empty())
+                {
+                    LOG_ERROR(std::string("BlueprintFileSender: detail not found by global_id=") + std::to_string(*globalIdOpt));
+                    co_return makeJsonResponse(makeErrorMessage("Detail not found"), k404NotFound);
+                }
+                detailId = detailResult[0]["id"].as<int64_t>();
+                if (chosenMeta->detailId != detailId)
+                {
+                    LOG_ERROR(std::string("BlueprintFileSender: detail mismatch global_id=") + std::to_string(*globalIdOpt) +
+                              " blueprint_global_id=" + std::to_string(*specificBlueprintGlobalIdOpt));
+                    co_return makeJsonResponse(makeErrorMessage("Blueprint file not found"), k404NotFound);
+                }
+            }
+        }
+        else if (detail)
         {
             int64_t detailId = 0;
             {
@@ -241,7 +302,7 @@ drogon::Task<drogon::HttpResponsePtr> BlueprintFileSender::getBlueprintFile(drog
                 const auto detailResult = co_await drogon::orm::internal::SqlAwaiter(std::move(binder));
                 if (detailResult.empty())
                 {
-                    LOG_WARNING(std::string("BlueprintFileSender: detail not found by global_id=") + std::to_string(globalId));
+                    LOG_ERROR(std::string("BlueprintFileSender: detail not found by global_id=") + std::to_string(globalId));
                     co_return makeJsonResponse(makeErrorMessage("Detail not found"), k404NotFound);
                 }
                 detailId = detailResult[0]["id"].as<int64_t>();
@@ -250,7 +311,7 @@ drogon::Task<drogon::HttpResponsePtr> BlueprintFileSender::getBlueprintFile(drog
             chosenMeta = co_await selectMainBlueprintByDetailId(dbClient, detailId);
             if (!chosenMeta.has_value())
             {
-                LOG_WARNING(std::string("BlueprintFileSender: blueprint not found for detail global_id=") + std::to_string(globalId));
+                LOG_ERROR(std::string("BlueprintFileSender: blueprint not found for detail global_id=") + std::to_string(globalId));
                 co_return makeJsonResponse(makeErrorMessage("Blueprint file not found"), k404NotFound);
             }
         }
@@ -259,20 +320,21 @@ drogon::Task<drogon::HttpResponsePtr> BlueprintFileSender::getBlueprintFile(drog
             chosenMeta = co_await selectBlueprintByGlobalId(dbClient, globalId);
             if (!chosenMeta.has_value())
             {
-                LOG_WARNING(std::string("BlueprintFileSender: blueprint not found by global_id=") + std::to_string(globalId));
+                LOG_ERROR(std::string("BlueprintFileSender: blueprint not found by global_id=") + std::to_string(globalId));
                 co_return makeJsonResponse(makeErrorMessage("Blueprint file not found"), k404NotFound);
             }
         }
     }
     catch (const DrogonDbException &)
     {
-        LOG_ERROR(std::string("BlueprintFileSender: db error for global_id=") + std::to_string(globalId));
+        LOG_ERROR(std::string("BlueprintFileSender: db error global_id=") + std::to_string(globalId) +
+                  " blueprint_global_id=" + std::to_string(specificBlueprintGlobalIdOpt.value_or(0)));
         co_return makeJsonResponse(makeErrorMessage("db error"), k500InternalServerError);
     }
 
     if (!chosenMeta.has_value())
     {
-        LOG_WARNING(std::string("BlueprintFileSender: internal selection failed global_id=") + std::to_string(globalId));
+        LOG_ERROR(std::string("BlueprintFileSender: internal selection failed global_id=") + std::to_string(globalId));
         co_return makeJsonResponse(makeErrorMessage("Blueprint file not found"), k404NotFound);
     }
 

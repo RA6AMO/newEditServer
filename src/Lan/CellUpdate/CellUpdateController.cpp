@@ -303,8 +303,9 @@ drogon::Task<drogon::HttpResponsePtr> CellUpdateController::updateBlueprint(drog
         {
             status = draft["status"].asString();
         }
+        const bool hasComment = draft.isMember("comment") && draft["comment"].isString();
         std::string notes;
-        if (draft.isMember("comment") && draft["comment"].isString())
+        if (hasComment)
         {
             notes = draft["comment"].asString();
         }
@@ -312,9 +313,9 @@ drogon::Task<drogon::HttpResponsePtr> CellUpdateController::updateBlueprint(drog
         auto updateBinder = (*dbClient
                              << "UPDATE public.blueprint_details "
                                 "SET bucket = $1, object_key = $2, filename_original = $3, mime_type = $4, "
-                                "size_bytes = $5, blueprint_name = COALESCE(NULLIF($6, ''), blueprint_name), "
-                                "revision = $7, status = $8, notes = COALESCE(NULLIF($9, ''), notes), updated_at = now() "
-                                "WHERE id = $10 AND detail_id = $11");
+                                "size_bytes = $5, blue_name = COALESCE(NULLIF($6, ''), blue_name), "
+                                "revision = $7, status = $8, notes = CASE WHEN $9 THEN $10 ELSE notes END, updated_at = now() "
+                                "WHERE id = $11 AND detail_id = $12");
         updateBinder << bucket
                      << objectKey
                      << filename
@@ -323,6 +324,7 @@ drogon::Task<drogon::HttpResponsePtr> CellUpdateController::updateBlueprint(drog
                      << blueprintName
                      << revision
                      << status
+                     << hasComment
                      << notes
                      << blueprintId
                      << detailId;
