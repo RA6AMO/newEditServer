@@ -2,7 +2,7 @@
 -- Взаимодействие:
 -- - Требует public.details_catalog из V5 (пара detail_id + detail_global_id FK).
 -- - Использует public.global_object_registry из V3 (global_id + sync-триггер).
--- - Связывает tech_process_catalog.version_of_process -> tech_process_versions.id.
+-- - Кэширует количество версий в tech_process_catalog.version_quantity.
 -- - Файлы версий выносятся в следующую миграцию V9.
 CREATE TABLE IF NOT EXISTS public.tech_process_catalog (
     -- id: первичный ключ техпроцесса
@@ -22,8 +22,8 @@ CREATE TABLE IF NOT EXISTS public.tech_process_catalog (
     status TEXT NOT NULL DEFAULT 'черновик',
     notes TEXT NULL,
 
-    -- ссылка на текущую версию (FK добавляется после создания таблицы версий)
-    version_of_process BIGINT NULL,
+    -- кэш-количество версий техпроцесса (все записи из tech_process_versions для tech_process_id)
+    version_quantity BIGINT NOT NULL DEFAULT 0,
 
     -- soft delete
     is_deleted BOOLEAN NOT NULL DEFAULT false,
@@ -112,23 +112,47 @@ EXECUTE FUNCTION public.sync_tech_process_catalog_to_registry();
 
 -- Trigger function: sync_tech_process_catalog_detail_global_id
 -- Что делает:
--- - BEFORE INSERT/UPDATE подтягивает global_id детали из details_catalog по detail_id.
--- - Если detail_global_id не передан, подставляет корректное значение автоматически.
--- - Если передан и не совпадает с details_catalog.global_id, выбрасывает ошибку.
+-- - BEFORE INSERT/UPDATE синхронизирует пару detail_id + detail_global_id с details_catalog.
+-- - Если передано только одно поле (detail_id или detail_global_id), второе подставляется автоматически.
+-- - Если переданы оба и они не соответствуют одной записи details_catalog, выбрасывает ошибку.
 CREATE OR REPLACE FUNCTION public.sync_tech_process_catalog_detail_global_id()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 DECLARE
+  v_detail_id BIGINT;
   v_detail_global_id BIGINT;
 BEGIN
-  SELECT d.global_id
-    INTO v_detail_global_id
-    FROM public.details_catalog d
-   WHERE d.id = NEW.detail_id;
+  IF NEW.detail_id IS NULL AND NEW.detail_global_id IS NULL THEN
+    RAISE EXCEPTION 'both detail_id and detail_global_id are NULL';
+  END IF;
 
-  IF v_detail_global_id IS NULL THEN
-    RAISE EXCEPTION 'detail_id % not found in details_catalog', NEW.detail_id;
+  IF NEW.detail_id IS NOT NULL THEN
+    SELECT d.id, d.global_id
+      INTO v_detail_id, v_detail_global_id
+      FROM public.details_catalog d
+     WHERE d.id = NEW.detail_id;
+  ELSE
+    SELECT d.id, d.global_id
+      INTO v_detail_id, v_detail_global_id
+      FROM public.details_catalog d
+     WHERE d.global_id = NEW.detail_global_id;
+  END IF;
+
+  IF v_detail_id IS NULL THEN
+    IF NEW.detail_id IS NOT NULL THEN
+      RAISE EXCEPTION 'detail_id % not found in details_catalog', NEW.detail_id;
+    END IF;
+
+    RAISE EXCEPTION 'detail_global_id % not found in details_catalog', NEW.detail_global_id;
+  END IF;
+
+  IF NEW.detail_id IS NULL THEN
+    NEW.detail_id := v_detail_id;
+  ELSIF NEW.detail_id <> v_detail_id THEN
+    RAISE EXCEPTION
+      'detail_id % does not match details_catalog.id % for detail_global_id %',
+      NEW.detail_id, v_detail_id, NEW.detail_global_id;
   END IF;
 
   IF NEW.detail_global_id IS NULL THEN
@@ -283,48 +307,76 @@ CREATE INDEX IF NOT EXISTS idx_tech_process_versions_process_status
 CREATE INDEX IF NOT EXISTS idx_tech_process_versions_soft_delete
     ON public.tech_process_versions (is_deleted, deleted_at);
 
-ALTER TABLE public.tech_process_catalog
-  ADD CONSTRAINT tech_process_catalog_current_version_fk
-  FOREIGN KEY (version_of_process)
-  REFERENCES public.tech_process_versions(id)
-  ON DELETE SET NULL;
-
-CREATE INDEX IF NOT EXISTS idx_tech_process_catalog_current_version_id
-    ON public.tech_process_catalog (version_of_process);
-
--- Trigger function: validate_tech_process_current_version
+-- Trigger function: sync_version_quantity
 -- Что делает:
--- - BEFORE INSERT/UPDATE проверяет, что version_of_process (если задан)
---   принадлежит тому же tech_process_catalog.id.
--- Зачем нужен:
--- - Запрещает некорректную ссылку на "чужую" версию техпроцесса.
-CREATE OR REPLACE FUNCTION public.validate_tech_process_current_version()
+-- - AFTER INSERT: пересчитывает количество версий для NEW.tech_process_id.
+-- - AFTER UPDATE: если tech_process_id изменился, пересчитывает для OLD.tech_process_id и NEW.tech_process_id.
+-- - AFTER DELETE: пересчитывает количество версий для OLD.tech_process_id.
+-- Важно:
+-- - Считает все записи (включая is_deleted = true), по требованиям бизнес-логики.
+CREATE OR REPLACE FUNCTION public.sync_version_quantity()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 BEGIN
-  IF (NEW.version_of_process IS NULL) THEN
+  IF (TG_OP = 'INSERT') THEN
+    UPDATE public.tech_process_catalog c
+       SET version_quantity = (
+         SELECT COUNT(*)::BIGINT
+           FROM public.tech_process_versions v
+          WHERE v.tech_process_id = NEW.tech_process_id
+       )
+     WHERE c.id = NEW.tech_process_id;
     RETURN NEW;
   END IF;
 
-  IF NOT EXISTS (
-    SELECT 1
-      FROM public.tech_process_versions v
-     WHERE v.id = NEW.version_of_process
-       AND v.tech_process_id = NEW.id
-  ) THEN
-    RAISE EXCEPTION
-      'version_of_process % does not belong to tech_process_catalog.id %',
-      NEW.version_of_process, NEW.id;
+  IF (TG_OP = 'UPDATE') THEN
+    IF (NEW.tech_process_id <> OLD.tech_process_id) THEN
+      UPDATE public.tech_process_catalog c
+         SET version_quantity = (
+           SELECT COUNT(*)::BIGINT
+             FROM public.tech_process_versions v
+            WHERE v.tech_process_id = OLD.tech_process_id
+         )
+       WHERE c.id = OLD.tech_process_id;
+
+      UPDATE public.tech_process_catalog c
+         SET version_quantity = (
+           SELECT COUNT(*)::BIGINT
+             FROM public.tech_process_versions v
+            WHERE v.tech_process_id = NEW.tech_process_id
+         )
+       WHERE c.id = NEW.tech_process_id;
+    END IF;
+    RETURN NEW;
   END IF;
 
-  RETURN NEW;
+  IF (TG_OP = 'DELETE') THEN
+    UPDATE public.tech_process_catalog c
+       SET version_quantity = (
+         SELECT COUNT(*)::BIGINT
+           FROM public.tech_process_versions v
+          WHERE v.tech_process_id = OLD.tech_process_id
+       )
+     WHERE c.id = OLD.tech_process_id;
+    RETURN OLD;
+  END IF;
+
+  RETURN NULL;
 END;
 $$;
 
-DROP TRIGGER IF EXISTS trg_validate_tech_process_current_version ON public.tech_process_catalog;
+DROP TRIGGER IF EXISTS trg_sync_version_quantity ON public.tech_process_versions;
 
-CREATE TRIGGER trg_validate_tech_process_current_version
-BEFORE INSERT OR UPDATE OF version_of_process ON public.tech_process_catalog
+CREATE TRIGGER trg_sync_version_quantity
+AFTER INSERT OR UPDATE OR DELETE ON public.tech_process_versions
 FOR EACH ROW
-EXECUTE FUNCTION public.validate_tech_process_current_version();
+EXECUTE FUNCTION public.sync_version_quantity();
+
+-- первичная синхронизация кэша на случай предзаполненных данных
+UPDATE public.tech_process_catalog c
+   SET version_quantity = (
+     SELECT COUNT(*)::BIGINT
+       FROM public.tech_process_versions v
+      WHERE v.tech_process_id = c.id
+   );
