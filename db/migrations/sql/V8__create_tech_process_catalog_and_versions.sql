@@ -2,7 +2,7 @@
 -- Взаимодействие:
 -- - Требует public.details_catalog из V5 (пара detail_id + detail_global_id FK).
 -- - Использует public.global_object_registry из V3 (global_id + sync-триггер).
--- - Связывает tech_process_catalog.current_version_id -> tech_process_versions.id.
+-- - Связывает tech_process_catalog.version_of_process -> tech_process_versions.id.
 -- - Файлы версий выносятся в следующую миграцию V9.
 CREATE TABLE IF NOT EXISTS public.tech_process_catalog (
     -- id: первичный ключ техпроцесса
@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS public.tech_process_catalog (
     notes TEXT NULL,
 
     -- ссылка на текущую версию (FK добавляется после создания таблицы версий)
-    current_version_id BIGINT NULL,
+    version_of_process BIGINT NULL,
 
     -- soft delete
     is_deleted BOOLEAN NOT NULL DEFAULT false,
@@ -283,16 +283,16 @@ CREATE INDEX IF NOT EXISTS idx_tech_process_versions_soft_delete
 
 ALTER TABLE public.tech_process_catalog
   ADD CONSTRAINT tech_process_catalog_current_version_fk
-  FOREIGN KEY (current_version_id)
+  FOREIGN KEY (version_of_process)
   REFERENCES public.tech_process_versions(id)
   ON DELETE SET NULL;
 
 CREATE INDEX IF NOT EXISTS idx_tech_process_catalog_current_version_id
-    ON public.tech_process_catalog (current_version_id);
+    ON public.tech_process_catalog (version_of_process);
 
 -- Trigger function: validate_tech_process_current_version
 -- Что делает:
--- - BEFORE INSERT/UPDATE проверяет, что current_version_id (если задан)
+-- - BEFORE INSERT/UPDATE проверяет, что version_of_process (если задан)
 --   принадлежит тому же tech_process_catalog.id.
 -- Зачем нужен:
 -- - Запрещает некорректную ссылку на "чужую" версию техпроцесса.
@@ -301,19 +301,19 @@ RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 BEGIN
-  IF (NEW.current_version_id IS NULL) THEN
+  IF (NEW.version_of_process IS NULL) THEN
     RETURN NEW;
   END IF;
 
   IF NOT EXISTS (
     SELECT 1
       FROM public.tech_process_versions v
-     WHERE v.id = NEW.current_version_id
+     WHERE v.id = NEW.version_of_process
        AND v.tech_process_id = NEW.id
   ) THEN
     RAISE EXCEPTION
-      'current_version_id % does not belong to tech_process_catalog.id %',
-      NEW.current_version_id, NEW.id;
+      'version_of_process % does not belong to tech_process_catalog.id %',
+      NEW.version_of_process, NEW.id;
   END IF;
 
   RETURN NEW;
@@ -323,6 +323,6 @@ $$;
 DROP TRIGGER IF EXISTS trg_validate_tech_process_current_version ON public.tech_process_catalog;
 
 CREATE TRIGGER trg_validate_tech_process_current_version
-BEFORE INSERT OR UPDATE OF current_version_id ON public.tech_process_catalog
+BEFORE INSERT OR UPDATE OF version_of_process ON public.tech_process_catalog
 FOR EACH ROW
 EXECUTE FUNCTION public.validate_tech_process_current_version();

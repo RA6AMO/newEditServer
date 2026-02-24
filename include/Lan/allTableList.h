@@ -11,7 +11,8 @@ inline const std::unordered_map<int, std::string> kTableNames = {
     {1001, "mills_catalog"},
     {3, "details_catalog"},
     {4, "blueprint_details"},
-    {5, "tech_process_catalog"}
+    {5, "tech_process_catalog"},
+    {6, "tech_process_versions"}
 };
 
 inline const int kDefaultTableId = 1;
