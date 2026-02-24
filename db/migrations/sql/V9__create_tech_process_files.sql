@@ -50,3 +50,77 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_tech_process_files_primary_per_role_active
 
 CREATE INDEX IF NOT EXISTS idx_tech_process_files_soft_delete
     ON public.tech_process_files (is_deleted, deleted_at);
+
+-- Trigger function: sync_file_version_quantity
+-- Что делает:
+-- - AFTER INSERT: пересчитывает количество файлов для NEW.version_id.
+-- - AFTER UPDATE: если version_id изменился, пересчитывает для OLD.version_id и NEW.version_id.
+-- - AFTER DELETE: пересчитывает количество файлов для OLD.version_id.
+-- Важно:
+-- - Считает все записи (включая is_deleted = true), по требованиям бизнес-логики.
+CREATE OR REPLACE FUNCTION public.sync_file_version_quantity()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF (TG_OP = 'INSERT') THEN
+    UPDATE public.tech_process_versions v
+       SET file_version_quantity = (
+         SELECT COUNT(*)::BIGINT
+           FROM public.tech_process_files f
+          WHERE f.version_id = NEW.version_id
+       )
+     WHERE v.id = NEW.version_id;
+    RETURN NEW;
+  END IF;
+
+  IF (TG_OP = 'UPDATE') THEN
+    IF (NEW.version_id <> OLD.version_id) THEN
+      UPDATE public.tech_process_versions v
+         SET file_version_quantity = (
+           SELECT COUNT(*)::BIGINT
+             FROM public.tech_process_files f
+            WHERE f.version_id = OLD.version_id
+         )
+       WHERE v.id = OLD.version_id;
+
+      UPDATE public.tech_process_versions v
+         SET file_version_quantity = (
+           SELECT COUNT(*)::BIGINT
+             FROM public.tech_process_files f
+            WHERE f.version_id = NEW.version_id
+         )
+       WHERE v.id = NEW.version_id;
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  IF (TG_OP = 'DELETE') THEN
+    UPDATE public.tech_process_versions v
+       SET file_version_quantity = (
+         SELECT COUNT(*)::BIGINT
+           FROM public.tech_process_files f
+          WHERE f.version_id = OLD.version_id
+       )
+     WHERE v.id = OLD.version_id;
+    RETURN OLD;
+  END IF;
+
+  RETURN NULL;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_sync_file_version_quantity ON public.tech_process_files;
+
+CREATE TRIGGER trg_sync_file_version_quantity
+AFTER INSERT OR UPDATE OR DELETE ON public.tech_process_files
+FOR EACH ROW
+EXECUTE FUNCTION public.sync_file_version_quantity();
+
+-- первичная синхронизация кэша на случай предзаполненных данных
+UPDATE public.tech_process_versions v
+   SET file_version_quantity = (
+     SELECT COUNT(*)::BIGINT
+       FROM public.tech_process_files f
+      WHERE f.version_id = v.id
+   );

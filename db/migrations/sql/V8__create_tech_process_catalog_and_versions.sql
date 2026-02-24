@@ -257,6 +257,8 @@ CREATE TABLE IF NOT EXISTS public.tech_process_versions (
     approved_by TEXT NULL,
     approved_at TIMESTAMPTZ NULL,
     notes TEXT NULL,
+    -- кэш-количество файлов версии (все записи из tech_process_files для version_id)
+    file_version_quantity BIGINT NOT NULL DEFAULT 0,
 
     -- soft delete
     is_deleted BOOLEAN NOT NULL DEFAULT false,
