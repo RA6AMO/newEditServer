@@ -2,7 +2,7 @@
 -- Взаимодействие:
 -- - Требует public.details_catalog из V5 (пара detail_id + detail_global_id FK).
 -- - Использует public.global_object_registry из V3 (global_id + sync-триггер).
--- - Кэширует количество версий в tech_process_catalog.version_quantity.
+-- - Связывает tech_process_catalog.version_of_process -> tech_process_versions.id.
 -- - Файлы версий выносятся в следующую миграцию V9.
 CREATE TABLE IF NOT EXISTS public.tech_process_catalog (
     -- id: первичный ключ техпроцесса
@@ -22,8 +22,8 @@ CREATE TABLE IF NOT EXISTS public.tech_process_catalog (
     status TEXT NOT NULL DEFAULT 'черновик',
     notes TEXT NULL,
 
-    -- кэш-количество версий техпроцесса (все записи из tech_process_versions для tech_process_id)
-    version_quantity BIGINT NOT NULL DEFAULT 0,
+    -- ссылка на текущую версию (FK добавляется после создания таблицы версий)
+    version_of_process BIGINT NULL,
 
     -- soft delete
     is_deleted BOOLEAN NOT NULL DEFAULT false,
@@ -140,11 +140,11 @@ BEGIN
   END IF;
 
   IF v_detail_id IS NULL THEN
-    IF NEW.detail_id IS NOT NULL THEN
+    IF NEW.detail_id IS NULL THEN
+      RAISE EXCEPTION 'detail_global_id % not found in details_catalog', NEW.detail_global_id;
+    ELSE
       RAISE EXCEPTION 'detail_id % not found in details_catalog', NEW.detail_id;
     END IF;
-
-    RAISE EXCEPTION 'detail_global_id % not found in details_catalog', NEW.detail_global_id;
   END IF;
 
   IF NEW.detail_id IS NULL THEN
@@ -261,8 +261,8 @@ CREATE TABLE IF NOT EXISTS public.tech_process_versions (
     -- id: первичный ключ версии
     id BIGSERIAL PRIMARY KEY,
 
-    -- tech_process_id: ссылка на карточку техпроцесса
-    tech_process_id BIGINT NOT NULL REFERENCES public.tech_process_catalog(id) ON DELETE CASCADE,
+    -- techc_process_id: ссылка на карточку техпроцесса
+    techc_process_id BIGINT NOT NULL REFERENCES public.tech_process_catalog(id) ON DELETE CASCADE,
 
     -- версия/ревизия и статус
     version_num INTEGER NOT NULL,
@@ -292,91 +292,63 @@ CREATE TABLE IF NOT EXISTS public.tech_process_versions (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 
-    CONSTRAINT tech_process_versions_process_version_uniq UNIQUE (tech_process_id, version_num),
+    CONSTRAINT tech_process_versions_process_version_uniq UNIQUE (techc_process_id, version_num),
     CONSTRAINT tech_process_versions_version_positive_chk CHECK (version_num > 0),
     CONSTRAINT tech_process_versions_dates_chk
       CHECK (effective_to IS NULL OR effective_from IS NULL OR effective_to > effective_from)
 );
 
 CREATE INDEX IF NOT EXISTS idx_tech_process_versions_process_id
-    ON public.tech_process_versions (tech_process_id);
+    ON public.tech_process_versions (techc_process_id);
 
 CREATE INDEX IF NOT EXISTS idx_tech_process_versions_process_status
-    ON public.tech_process_versions (tech_process_id, status);
+    ON public.tech_process_versions (techc_process_id, status);
 
 CREATE INDEX IF NOT EXISTS idx_tech_process_versions_soft_delete
     ON public.tech_process_versions (is_deleted, deleted_at);
 
--- Trigger function: sync_version_quantity
+ALTER TABLE public.tech_process_catalog
+  ADD CONSTRAINT tech_process_catalog_current_version_fk
+  FOREIGN KEY (version_of_process)
+  REFERENCES public.tech_process_versions(id)
+  ON DELETE SET NULL;
+
+CREATE INDEX IF NOT EXISTS idx_tech_process_catalog_current_version_id
+    ON public.tech_process_catalog (version_of_process);
+
+-- Trigger function: validate_tech_process_current_version
 -- Что делает:
--- - AFTER INSERT: пересчитывает количество версий для NEW.tech_process_id.
--- - AFTER UPDATE: если tech_process_id изменился, пересчитывает для OLD.tech_process_id и NEW.tech_process_id.
--- - AFTER DELETE: пересчитывает количество версий для OLD.tech_process_id.
--- Важно:
--- - Считает все записи (включая is_deleted = true), по требованиям бизнес-логики.
-CREATE OR REPLACE FUNCTION public.sync_version_quantity()
+-- - BEFORE INSERT/UPDATE проверяет, что version_of_process (если задан)
+--   принадлежит тому же tech_process_catalog.id.
+-- Зачем нужен:
+-- - Запрещает некорректную ссылку на "чужую" версию техпроцесса.
+CREATE OR REPLACE FUNCTION public.validate_tech_process_current_version()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 BEGIN
-  IF (TG_OP = 'INSERT') THEN
-    UPDATE public.tech_process_catalog c
-       SET version_quantity = (
-         SELECT COUNT(*)::BIGINT
-           FROM public.tech_process_versions v
-          WHERE v.tech_process_id = NEW.tech_process_id
-       )
-     WHERE c.id = NEW.tech_process_id;
+  IF (NEW.version_of_process IS NULL) THEN
     RETURN NEW;
   END IF;
 
-  IF (TG_OP = 'UPDATE') THEN
-    IF (NEW.tech_process_id <> OLD.tech_process_id) THEN
-      UPDATE public.tech_process_catalog c
-         SET version_quantity = (
-           SELECT COUNT(*)::BIGINT
-             FROM public.tech_process_versions v
-            WHERE v.tech_process_id = OLD.tech_process_id
-         )
-       WHERE c.id = OLD.tech_process_id;
-
-      UPDATE public.tech_process_catalog c
-         SET version_quantity = (
-           SELECT COUNT(*)::BIGINT
-             FROM public.tech_process_versions v
-            WHERE v.tech_process_id = NEW.tech_process_id
-         )
-       WHERE c.id = NEW.tech_process_id;
-    END IF;
-    RETURN NEW;
+  IF NOT EXISTS (
+    SELECT 1
+      FROM public.tech_process_versions v
+     WHERE v.id = NEW.version_of_process
+       AND v.techc_process_id = NEW.id
+  ) THEN
+    RAISE EXCEPTION
+      'version_of_process % does not belong to tech_process_catalog.id %',
+      NEW.version_of_process, NEW.id;
   END IF;
 
-  IF (TG_OP = 'DELETE') THEN
-    UPDATE public.tech_process_catalog c
-       SET version_quantity = (
-         SELECT COUNT(*)::BIGINT
-           FROM public.tech_process_versions v
-          WHERE v.tech_process_id = OLD.tech_process_id
-       )
-     WHERE c.id = OLD.tech_process_id;
-    RETURN OLD;
-  END IF;
-
-  RETURN NULL;
+  RETURN NEW;
 END;
 $$;
 
-DROP TRIGGER IF EXISTS trg_sync_version_quantity ON public.tech_process_versions;
+DROP TRIGGER IF EXISTS trg_validate_tech_process_current_version ON public.tech_process_catalog;
 
-CREATE TRIGGER trg_sync_version_quantity
-AFTER INSERT OR UPDATE OR DELETE ON public.tech_process_versions
+CREATE TRIGGER trg_validate_tech_process_current_version
+BEFORE INSERT OR UPDATE OF version_of_process ON public.tech_process_catalog
 FOR EACH ROW
-EXECUTE FUNCTION public.sync_version_quantity();
-
--- первичная синхронизация кэша на случай предзаполненных данных
-UPDATE public.tech_process_catalog c
-   SET version_quantity = (
-     SELECT COUNT(*)::BIGINT
-       FROM public.tech_process_versions v
-      WHERE v.tech_process_id = c.id
-   );
+EXECUTE FUNCTION public.validate_tech_process_current_version();

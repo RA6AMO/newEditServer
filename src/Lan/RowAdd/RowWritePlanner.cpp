@@ -1,5 +1,6 @@
 #include "Lan/RowAdd/RowWritePlanner.h"
 #include "Lan/RowAdd/DetailsCatalogPlanner.h"
+#include "Lan/RowAdd/TechProcessPlanner.h"
 #include "Lan/allTableList.h"
 #include "Loger/Logger.h"
 #include "TableInfoCache.h"
@@ -607,6 +608,10 @@ std::shared_ptr<RowWritePlannerRegistry> createDefaultRowWritePlannerRegistry()
     registry->registerPlanner("details_catalog",
                               std::make_shared<DetailsCatalogPlanner>(
                                   "details_catalog",
+                                  "public"));
+    registry->registerPlanner("tech_process_catalog",
+                              std::make_shared<TechProcessPlanner>(
+                                  "tech_process_catalog",
                                   "public"));
     return registry;
 }
