@@ -261,8 +261,8 @@ CREATE TABLE IF NOT EXISTS public.tech_process_versions (
     -- id: первичный ключ версии
     id BIGSERIAL PRIMARY KEY,
 
-    -- techc_process_id: ссылка на карточку техпроцесса
-    techc_process_id BIGINT NOT NULL REFERENCES public.tech_process_catalog(id) ON DELETE CASCADE,
+    -- techc_process_id: глобальный идентификатор карточки техпроцесса
+    techc_process_id BIGINT NOT NULL REFERENCES public.tech_process_catalog(global_id) ON DELETE CASCADE,
 
     -- версия/ревизия и статус
     version_num INTEGER NOT NULL,
@@ -319,7 +319,7 @@ CREATE INDEX IF NOT EXISTS idx_tech_process_catalog_current_version_id
 -- Trigger function: validate_tech_process_current_version
 -- Что делает:
 -- - BEFORE INSERT/UPDATE проверяет, что version_of_process (если задан)
---   принадлежит тому же tech_process_catalog.id.
+--   принадлежит тому же tech_process_catalog.global_id.
 -- Зачем нужен:
 -- - Запрещает некорректную ссылку на "чужую" версию техпроцесса.
 CREATE OR REPLACE FUNCTION public.validate_tech_process_current_version()
@@ -335,11 +335,11 @@ BEGIN
     SELECT 1
       FROM public.tech_process_versions v
      WHERE v.id = NEW.version_of_process
-       AND v.techc_process_id = NEW.id
+       AND v.techc_process_id = NEW.global_id
   ) THEN
     RAISE EXCEPTION
-      'version_of_process % does not belong to tech_process_catalog.id %',
-      NEW.version_of_process, NEW.id;
+      'version_of_process % does not belong to tech_process_catalog.global_id %',
+      NEW.version_of_process, NEW.global_id;
   END IF;
 
   RETURN NEW;
