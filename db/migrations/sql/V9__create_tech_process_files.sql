@@ -9,12 +9,11 @@ CREATE TABLE IF NOT EXISTS public.tech_process_files (
     -- version_id: ссылка на версию техпроцесса
     version_id BIGINT NOT NULL REFERENCES public.tech_process_versions(id) ON DELETE CASCADE,
 
-    -- роль файла (kompas_source, pdf_view, attachment и т.п.)
-    file_role TEXT NOT NULL,
-
     -- ссылка на файл в MinIO
     bucket TEXT NOT NULL,
     object_key TEXT NOT NULL,
+    -- correlation_id handshake c клиентом для идемпотентного batch upload
+    correlation_id TEXT NOT NULL,
     filename_original TEXT NULL,
     mime_type TEXT NULL,
     size_bytes BIGINT NULL,
@@ -40,13 +39,10 @@ CREATE TABLE IF NOT EXISTS public.tech_process_files (
 CREATE INDEX IF NOT EXISTS idx_tech_process_files_version_id
     ON public.tech_process_files (version_id);
 
-CREATE INDEX IF NOT EXISTS idx_tech_process_files_version_role
-    ON public.tech_process_files (version_id, file_role);
-
--- в рамках одной версии и роли может быть только один активный primary-файл
-CREATE UNIQUE INDEX IF NOT EXISTS ux_tech_process_files_primary_per_role_active
-    ON public.tech_process_files (version_id, file_role)
-    WHERE is_primary = true AND is_deleted = false;
+-- в рамках одного batch (version_id, correlation_id) несколько файлов с разными object_key;
+-- уникальность (version_id, correlation_id, object_key) для идемпотентности и защиты от дубликатов
+CREATE UNIQUE INDEX IF NOT EXISTS ux_tech_process_files_version_correlation_object
+    ON public.tech_process_files (version_id, correlation_id, object_key);
 
 CREATE INDEX IF NOT EXISTS idx_tech_process_files_soft_delete
     ON public.tech_process_files (is_deleted, deleted_at);

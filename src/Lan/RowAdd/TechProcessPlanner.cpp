@@ -35,6 +35,43 @@ std::string quoteIdent(const std::string &name)
     return "\"" + name + "\"";
 }
 
+bool looksLikeUuid(const std::string &value)
+{
+    if (value.size() != 36)
+    {
+        return false;
+    }
+    for (size_t i = 0; i < value.size(); ++i)
+    {
+        const char c = value[i];
+        if (i == 8 || i == 13 || i == 18 || i == 23)
+        {
+            if (c != '-')
+            {
+                return false;
+            }
+            continue;
+        }
+        if (!std::isxdigit(static_cast<unsigned char>(c)))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+void appendWarning(Json::Value &warnings, const std::string &code, const std::string &message, const Json::Value &details = Json::nullValue)
+{
+    Json::Value item(Json::objectValue);
+    item["code"] = code;
+    item["message"] = message;
+    if (!details.isNull())
+    {
+        item["details"] = details;
+    }
+    warnings.append(item);
+}
+
 void bindJsonValue(drogon::orm::internal::SqlBinder &binder, const Json::Value &value)
 {
     if (value.isNull())
@@ -256,9 +293,131 @@ drogon::Task<int64_t> TechProcessPlanner::insertBaseRow(const RowController::Par
 }
 
 RowWritePlan TechProcessPlanner::buildWritePlan(int64_t,
-                                                const RowController::ParsedRequest &,
+                                                const RowController::ParsedRequest &parsed,
                                                 const std::unordered_map<std::string, std::string> &,
                                                 const MinioClient::Config &) const
 {
-    return RowWritePlan{};
+    RowWritePlan plan;
+
+    const Json::Value &payload = parsed.payload;
+    const Json::Value &types = payload.isMember("types") ? payload["types"] : Json::Value(Json::objectValue);
+    const Json::Value &meta = payload.isMember("meta") ? payload["meta"] : Json::Value(Json::objectValue);
+
+    Json::Value normalizedByDbName(Json::objectValue);
+    Json::Value staticWarnings(Json::arrayValue);
+
+    if (meta.isObject() && meta.isMember("techProcessFilesCorrelations"))
+    {
+        const Json::Value &corrObj = meta["techProcessFilesCorrelations"];
+        if (!corrObj.isObject())
+        {
+            appendWarning(staticWarnings,
+                          "tech_process_files_meta_invalid",
+                          "techProcessFilesCorrelations ignored: expected object");
+        }
+        else
+        {
+            for (const auto &dbName : corrObj.getMemberNames())
+            {
+                const Json::Value &corrValue = corrObj[dbName];
+                if (!isSafeIdentifier(dbName))
+                {
+                    Json::Value d(Json::objectValue);
+                    d["dbName"] = dbName;
+                    appendWarning(staticWarnings,
+                                  "tech_process_files_meta_invalid",
+                                  "techProcessFiles correlation ignored: invalid dbName",
+                                  d);
+                    continue;
+                }
+                if (!corrValue.isString())
+                {
+                    Json::Value d(Json::objectValue);
+                    d["dbName"] = dbName;
+                    appendWarning(staticWarnings,
+                                  "tech_process_files_meta_invalid",
+                                  "techProcessFiles correlation ignored: correlationId must be string",
+                                  d);
+                    continue;
+                }
+                const std::string correlationId = corrValue.asString();
+                if (correlationId.empty() || !looksLikeUuid(correlationId))
+                {
+                    Json::Value d(Json::objectValue);
+                    d["dbName"] = dbName;
+                    d["correlationId"] = correlationId;
+                    appendWarning(staticWarnings,
+                                  "tech_process_files_meta_invalid",
+                                  "techProcessFiles correlation ignored: invalid UUID format",
+                                  d);
+                    continue;
+                }
+                normalizedByDbName[dbName]["correlationId"] = correlationId;
+            }
+        }
+    }
+
+    if (meta.isObject() && meta.isMember("techProcessFilesCorrelationId"))
+    {
+        const Json::Value &singleCorr = meta["techProcessFilesCorrelationId"];
+        if (singleCorr.isString())
+        {
+            const std::string correlationId = singleCorr.asString();
+            if (!correlationId.empty() && looksLikeUuid(correlationId) && normalizedByDbName.empty())
+            {
+                std::string inferredDbName;
+                for (const auto &dbName : types.getMemberNames())
+                {
+                    if (types[dbName].isString() && types[dbName].asString() == "File")
+                    {
+                        if (!inferredDbName.empty())
+                        {
+                            inferredDbName.clear();
+                            break;
+                        }
+                        inferredDbName = dbName;
+                    }
+                }
+                if (!inferredDbName.empty())
+                {
+                    normalizedByDbName[inferredDbName]["correlationId"] = correlationId;
+                }
+            }
+        }
+    }
+
+    DbOp runtimeMetaOp;
+    runtimeMetaOp.debugName = "collect_tech_process_files_handshake";
+    runtimeMetaOp.exec = [normalizedByDbName, staticWarnings](const std::shared_ptr<drogon::orm::Transaction> &,
+                                                               Json::Value &runtimeExtra) -> drogon::Task<void> {
+        if (!runtimeExtra.isObject())
+        {
+            runtimeExtra = Json::Value(Json::objectValue);
+        }
+        if (normalizedByDbName.isObject() && !normalizedByDbName.empty())
+        {
+            runtimeExtra["techProcessFilesByDbName"] = normalizedByDbName;
+            Json::Value map(Json::objectValue);
+            for (const auto &dbName : normalizedByDbName.getMemberNames())
+            {
+                map[dbName] = normalizedByDbName[dbName]["correlationId"];
+            }
+            runtimeExtra["techProcessFilesCorrelations"] = map;
+            if (map.size() == 1)
+            {
+                runtimeExtra["techProcessFilesCorrelationId"] = map[map.getMemberNames().front()];
+            }
+        }
+        if (staticWarnings.isArray() && !staticWarnings.empty())
+        {
+            for (const auto &w : staticWarnings)
+            {
+                runtimeExtra["warnings"].append(w);
+            }
+        }
+        co_return;
+    };
+    plan.preUploadDbOps.push_back(std::move(runtimeMetaOp));
+
+    return plan;
 }
