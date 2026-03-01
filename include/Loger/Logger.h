@@ -8,6 +8,7 @@
 #include <iomanip>
 #include <sstream>
 #include <filesystem>
+#include <utility>
 
 /// Уровни логирования от самого детального до критического
 enum class LogLevel
@@ -146,18 +147,126 @@ private:
     LogLevel minLevel_ = LogLevel::TRACE; ///< Минимальный уровень логирования
 };
 
-/// Макросы для удобного логирования с автоматическим определением файла и строки
-///
-/// Примеры:
-/// \code
-///     LOG_TRACE("Обработка запроса ID: {}", requestId);
-///     LOG_ERROR("Не удалось подключиться к БД: {}", errorMessage);
-///     LOG_INFO("Сервер запущен");
-/// \endcode
+/// Универсальная обертка для совместимости двух стилей:
+/// 1) LOG_ERROR("text")
+/// 2) LOG_ERROR << "text" << value
+class LoggerEntry
+{
+public:
+    LoggerEntry(LogLevel level,
+                std::source_location location = std::source_location::current())
+        : level_(level), location_(location)
+    {
+    }
 
-#define LOG_TRACE(msg) Logger::instance().trace(msg)
-#define LOG_DEBUG(msg) Logger::instance().debug(msg)
-#define LOG_INFO(msg)  Logger::instance().info(msg)
-#define LOG_WARNING(msg) Logger::instance().warning(msg)
-#define LOG_ERROR(msg) Logger::instance().error(msg)
-#define LOG_CRITICAL(msg) Logger::instance().critical(msg)
+    LoggerEntry(const LoggerEntry &) = delete;
+    LoggerEntry &operator=(const LoggerEntry &) = delete;
+
+    LoggerEntry(LoggerEntry &&other) noexcept
+        : level_(other.level_),
+          location_(other.location_),
+          stream_(std::move(other.stream_)),
+          hasStreamData_(other.hasStreamData_),
+          directLogged_(other.directLogged_)
+    {
+        other.hasStreamData_ = false;
+        other.directLogged_ = true;
+    }
+
+    LoggerEntry &operator=(LoggerEntry &&) = delete;
+
+    ~LoggerEntry()
+    {
+        flushStreamIfNeeded();
+    }
+
+    template <typename T>
+    LoggerEntry &operator<<(T &&value)
+    {
+        stream_ << std::forward<T>(value);
+        hasStreamData_ = true;
+        return *this;
+    }
+
+    LoggerEntry &operator<<(std::ostream &(*manip)(std::ostream &))
+    {
+        stream_ << manip;
+        hasStreamData_ = true;
+        return *this;
+    }
+
+    template <typename T>
+    void operator()(T &&message)
+    {
+        logMessage(toString(std::forward<T>(message)));
+        directLogged_ = true;
+    }
+
+private:
+    static std::string toString(const std::string &value)
+    {
+        return value;
+    }
+
+    static std::string toString(const char *value)
+    {
+        return value ? std::string(value) : std::string();
+    }
+
+    template <typename T>
+    static std::string toString(T &&value)
+    {
+        std::ostringstream os;
+        os << std::forward<T>(value);
+        return os.str();
+    }
+
+    void flushStreamIfNeeded()
+    {
+        if (!directLogged_ && hasStreamData_)
+        {
+            logMessage(stream_.str());
+        }
+    }
+
+    void logMessage(const std::string &message) const
+    {
+        auto &logger = Logger::instance();
+        switch (level_)
+        {
+            case LogLevel::TRACE:
+                logger.trace(message, location_);
+                break;
+            case LogLevel::DEBUG:
+                logger.debug(message, location_);
+                break;
+            case LogLevel::INFO:
+                logger.info(message, location_);
+                break;
+            case LogLevel::WARNING:
+                logger.warning(message, location_);
+                break;
+            case LogLevel::ERROR:
+                logger.error(message, location_);
+                break;
+            case LogLevel::CRITICAL:
+                logger.critical(message, location_);
+                break;
+        }
+    }
+
+    LogLevel level_;
+    std::source_location location_;
+    std::ostringstream stream_;
+    bool hasStreamData_ = false;
+    bool directLogged_ = false;
+};
+
+/// Макросы для удобного логирования.
+/// Поддерживают и вызов, и потоковый стиль.
+#define LOG_TRACE LoggerEntry(LogLevel::TRACE, std::source_location::current())
+#define LOG_DEBUG LoggerEntry(LogLevel::DEBUG, std::source_location::current())
+#define LOG_INFO LoggerEntry(LogLevel::INFO, std::source_location::current())
+#define LOG_WARNING LoggerEntry(LogLevel::WARNING, std::source_location::current())
+#define LOG_ERROR LoggerEntry(LogLevel::ERROR, std::source_location::current())
+#define LOG_CRITICAL LoggerEntry(LogLevel::CRITICAL, std::source_location::current())

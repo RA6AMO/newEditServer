@@ -11,7 +11,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cctype>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -89,27 +88,10 @@ std::optional<int64_t> parseInt64Loose(const Json::Value &v)
     return std::nullopt;
 }
 
-bool isSafeIdentifier(const std::string &name)
-{
-    if (name.empty())
-    {
-        return false;
-    }
-    for (const char c : name)
-    {
-        if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_'))
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
 std::string buildObjectKey(int64_t versionId,
-                           const std::string &dbName,
                            const std::string &relativePath)
 {
-    return "tech_process_versions/" + std::to_string(versionId) + "/" + dbName + "/" + relativePath;
+    return "tech_process_versions/" + std::to_string(versionId) + "/" + relativePath;
 }
 
 std::optional<std::string> extractRequiredNonEmptyString(const Json::Value &item, const char *fieldName)
@@ -246,14 +228,6 @@ drogon::Task<drogon::HttpResponsePtr> TechProcessFilesUploadController::uploadBa
         }
         const int64_t versionId = *versionIdOpt;
 
-        const std::string dbName = payload.isMember("dbName") && payload["dbName"].isString()
-                                       ? payload["dbName"].asString()
-                                       : std::string();
-        if (!isSafeIdentifier(dbName))
-        {
-            throwBadRequest("Invalid payload: dbName is required and must be safe identifier");
-        }
-
         const Json::Value filesManifest = payload["files"];
         if (!filesManifest.isArray() || filesManifest.empty())
         {
@@ -360,7 +334,7 @@ drogon::Task<drogon::HttpResponsePtr> TechProcessFilesUploadController::uploadBa
         {
             const auto &manifestFile = orderedFiles[i];
             const auto &filePart = *manifestFile.filePart;
-            const std::string objectKey = buildObjectKey(versionId, dbName, manifestFile.relativePath);
+            const std::string objectKey = buildObjectKey(versionId, manifestFile.relativePath);
             const std::string mimeType = "application/octet-stream";
             const auto content = filePart.fileContent();
             std::vector<uint8_t> data(content.begin(), content.end());
@@ -404,7 +378,6 @@ drogon::Task<drogon::HttpResponsePtr> TechProcessFilesUploadController::uploadBa
         Json::Value root(Json::objectValue);
         root["ok"] = true;
         root["data"]["versionId"] = static_cast<Json::Int64>(versionId);
-        root["data"]["dbName"] = dbName;
         co_return makeJsonResponse(root, k200OK);
     }
     catch (const HttpError &e)
