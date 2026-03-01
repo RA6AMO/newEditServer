@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Lan/RowDelete/RowDeleteService.h"
+#include "Lan/RowDelete/HardDeleteService.h"
 
 #include <drogon/utils/coroutine.h>
 
@@ -20,12 +20,12 @@ struct SoftDeletePurgerConfig
 class SoftDeletePurger
 {
 public:
-    SoftDeletePurger(SoftDeletePurgerConfig cfg, std::shared_ptr<RowDeleteService> deleteService);
+    SoftDeletePurger(SoftDeletePurgerConfig cfg, std::shared_ptr<HardDeleteService> deleteService);
 
     /// Выполнить один проход purge. Возвращает количество удалённых записей.
     drogon::Task<int> runOnce();
 
 private:
     SoftDeletePurgerConfig cfg_;
-    std::shared_ptr<RowDeleteService> deleteService_;
+    std::shared_ptr<HardDeleteService> deleteService_;
 };

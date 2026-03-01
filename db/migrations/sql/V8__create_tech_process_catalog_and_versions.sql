@@ -265,7 +265,7 @@ CREATE TABLE IF NOT EXISTS public.tech_process_versions (
     techc_process_id BIGINT NOT NULL REFERENCES public.tech_process_catalog(global_id) ON DELETE CASCADE,
 
     -- версия/ревизия и статус
-    version_num INTEGER NOT NULL,
+    versionname_num INTEGER NOT NULL,
     revision TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'черновик',
 
@@ -292,8 +292,8 @@ CREATE TABLE IF NOT EXISTS public.tech_process_versions (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 
-    CONSTRAINT tech_process_versions_process_version_uniq UNIQUE (techc_process_id, version_num),
-    CONSTRAINT tech_process_versions_version_positive_chk CHECK (version_num > 0),
+    CONSTRAINT tech_process_versions_process_version_uniq UNIQUE (techc_process_id, versionname_num),
+    CONSTRAINT tech_process_versions_version_positive_chk CHECK (versionname_num > 0),
     CONSTRAINT tech_process_versions_dates_chk
       CHECK (effective_to IS NULL OR effective_from IS NULL OR effective_to > effective_from)
 );
@@ -306,6 +306,53 @@ CREATE INDEX IF NOT EXISTS idx_tech_process_versions_process_status
 
 CREATE INDEX IF NOT EXISTS idx_tech_process_versions_soft_delete
     ON public.tech_process_versions (is_deleted, deleted_at);
+
+-- Trigger function: sync_tech_process_versions_to_registry
+-- Что делает:
+-- - BEFORE INSERT: гарантирует наличие записи в global_object_registry для
+--   object_type='tech_process_version' и object_id=NEW.id.
+-- - BEFORE DELETE: удаляет запись из global_object_registry для удаляемой версии.
+-- Зачем нужен:
+-- - Поддерживает global_id-резолвинг для TableDataService/GlobalIdService.
+CREATE OR REPLACE FUNCTION public.sync_tech_process_versions_to_registry()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF (TG_OP = 'INSERT') THEN
+    IF (NEW.id IS NULL) THEN
+      NEW.id := nextval('public.tech_process_versions_id_seq');
+    END IF;
+
+    INSERT INTO public.global_object_registry (object_type, object_id)
+    VALUES ('tech_process_version', NEW.id)
+    ON CONFLICT (object_type, object_id) DO NOTHING;
+
+    RETURN NEW;
+  END IF;
+
+  IF (TG_OP = 'DELETE') THEN
+    DELETE FROM public.global_object_registry
+     WHERE object_type = 'tech_process_version'
+       AND object_id = OLD.id;
+    RETURN OLD;
+  END IF;
+
+  RETURN NULL;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_sync_tech_process_versions_to_registry ON public.tech_process_versions;
+
+-- Trigger: trg_sync_tech_process_versions_to_registry
+-- Точка срабатывания: BEFORE INSERT OR DELETE ON public.tech_process_versions
+-- Назначение:
+-- - На INSERT синхронизирует запись версии в global_object_registry.
+-- - На DELETE удаляет соответствующую запись из global_object_registry.
+CREATE TRIGGER trg_sync_tech_process_versions_to_registry
+BEFORE INSERT OR DELETE ON public.tech_process_versions
+FOR EACH ROW
+EXECUTE FUNCTION public.sync_tech_process_versions_to_registry();
 
 ALTER TABLE public.tech_process_catalog
   ADD CONSTRAINT tech_process_catalog_current_version_fk

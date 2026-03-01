@@ -10,39 +10,39 @@
 #include <string>
 #include <vector>
 
-struct RowDeleteRequest
+struct HardDeleteRequest
 {
     std::string table;
     int64_t rowId = 0;
 };
 
-struct RowDeleteStorageOp
+struct HardDeleteStorageOp
 {
     std::string bucket;
     std::string objectKey;
 };
 
-struct RowDeleteDbOp
+struct HardDeleteDbOp
 {
     std::string debugName;
     std::function<drogon::Task<void>(const std::shared_ptr<drogon::orm::Transaction> &)> exec;
 };
 
-struct RowDeletePlan
+struct HardDeletePlan
 {
-    std::vector<RowDeleteDbOp> dbOps;
-    std::vector<RowDeleteStorageOp> storageDeletes;
+    std::vector<HardDeleteDbOp> dbOps;
+    std::vector<HardDeleteStorageOp> storageDeletes;
     Json::Value warnings;
     Json::Value debug;
 };
 
-struct DeleteResult
+struct HardDeleteResult
 {
     int64_t rowId = 0;
     Json::Value warnings;
 };
 
-struct DeleteValidationError
+struct HardDeleteValidationError
 {
     std::string code;
     std::string message;

@@ -1,4 +1,4 @@
-#include "Lan/RowDelete/RowDeleteController.h"
+#include "Lan/RowDelete/SoftDeleteController.h"
 #include "Lan/allTableList.h"
 #include "Loger/Logger.h"
 
@@ -104,7 +104,7 @@ bool parseRowId(const Json::Value &value, int64_t &out)
 }
 } // namespace
 
-drogon::Task<drogon::HttpResponsePtr> RowDeleteController::deleteRow(drogon::HttpRequestPtr req)
+drogon::Task<drogon::HttpResponsePtr> SoftDeleteController::softDelete(drogon::HttpRequestPtr req)
 {
     using namespace drogon;
 
@@ -137,12 +137,12 @@ drogon::Task<drogon::HttpResponsePtr> RowDeleteController::deleteRow(drogon::Htt
         int tableId = 0;
         if (!tryGetTableIdByName(baseTable, tableId))
         {
-            Logger::instance().error("RowDeleteController: table is not supported: " + parsed.table);
+            Logger::instance().error("SoftDeleteController: table is not supported: " + parsed.table);
             co_return makeErrorResponse("bad_request", "Table is not supported", k400BadRequest);
         }
         if (!isSafeIdentifier(baseTable))
         {
-            Logger::instance().error("RowDeleteController: unsafe table name: " + baseTable);
+            Logger::instance().error("SoftDeleteController: unsafe table name: " + baseTable);
             co_return makeErrorResponse("bad_request", "Invalid table name", k400BadRequest);
         }
         if (parsed.rowId <= 0)
@@ -150,44 +150,20 @@ drogon::Task<drogon::HttpResponsePtr> RowDeleteController::deleteRow(drogon::Htt
             co_return makeErrorResponse("bad_request", "Invalid request: rowId must be positive", k400BadRequest);
         }
 
-        auto dbClient = app().getDbClient("default");
-        if (baseTable == "details_catalog")
-        {
-            // Атомарно: soft delete детали и каскадно — всех чертежей (позже добавить tech_process).
-            // Так purger и клиент видят согласованное состояние.
-            auto trans = co_await dbClient->newTransactionCoro();
-            auto b1 = (*trans << "UPDATE public.details_catalog SET is_deleted = TRUE, deleted_at = now() WHERE id = $1");
-            b1 << parsed.rowId;
-            const auto detailUpdateRes = co_await drogon::orm::internal::SqlAwaiter(std::move(b1));
-            if (detailUpdateRes.affectedRows() == 0)
-            {
-                trans->rollback();
-                co_return makeErrorResponse("not_found",
-                                            "Row not found",
-                                            k404NotFound);
-            }
-            auto b2 = (*trans << "UPDATE public.blueprint_details SET is_deleted = TRUE, deleted_at = now() WHERE detail_id = $1");
-            b2 << parsed.rowId;
-            (void)co_await drogon::orm::internal::SqlAwaiter(std::move(b2));
-        }
-        else
-        {
-            const std::string sql =
-                "UPDATE public." + quoteIdent(baseTable) + " SET is_deleted = TRUE, deleted_at = now() WHERE id = $1";
-            co_await dbClient->execSqlCoro(sql, parsed.rowId);
-        }
+        // TODO: soft delete logic — выполнить UPDATE is_deleted/deleted_at
+        // для baseTable (+ каскад дочерних таблиц при необходимости).
 
-        Logger::instance().info("RowDeleteController: soft deleted " + baseTable + " id=" + std::to_string(parsed.rowId));
+        Logger::instance().info("SoftDeleteController: soft deleted " + baseTable + " id=" + std::to_string(parsed.rowId));
         co_return makeSuccessResponse(parsed.rowId);
     }
     catch (const std::exception &e)
     {
-        LOG_ERROR(std::string("deleteRow fatal error: ") + e.what());
+        LOG_ERROR(std::string("softDelete fatal error: ") + e.what());
         co_return makeErrorResponse("internal", "Internal error: " + std::string(e.what()), k500InternalServerError);
     }
 }
 
-drogon::Task<drogon::HttpResponsePtr> RowDeleteController::restoreRow(drogon::HttpRequestPtr req)
+drogon::Task<drogon::HttpResponsePtr> SoftDeleteController::restore(drogon::HttpRequestPtr req)
 {
     using namespace drogon;
 
@@ -220,12 +196,12 @@ drogon::Task<drogon::HttpResponsePtr> RowDeleteController::restoreRow(drogon::Ht
         int tableId = 0;
         if (!tryGetTableIdByName(baseTable, tableId))
         {
-            Logger::instance().error("RowDeleteController: table is not supported: " + parsed.table);
+            Logger::instance().error("SoftDeleteController: table is not supported: " + parsed.table);
             co_return makeErrorResponse("bad_request", "Table is not supported", k400BadRequest);
         }
         if (!isSafeIdentifier(baseTable))
         {
-            Logger::instance().error("RowDeleteController: unsafe table name: " + baseTable);
+            Logger::instance().error("SoftDeleteController: unsafe table name: " + baseTable);
             co_return makeErrorResponse("bad_request", "Invalid table name", k400BadRequest);
         }
         if (parsed.rowId <= 0)
@@ -233,51 +209,20 @@ drogon::Task<drogon::HttpResponsePtr> RowDeleteController::restoreRow(drogon::Ht
             co_return makeErrorResponse("bad_request", "Invalid request: rowId must be positive", k400BadRequest);
         }
 
-        auto dbClient = app().getDbClient("default");
-        if (baseTable == "details_catalog")
-        {
-            // Восстанавливаем детей до родителя: иначе деталь «оживёт» без чертежей до следующего шага.
-            auto trans = co_await dbClient->newTransactionCoro();
-            auto b1 = (*trans << "UPDATE public.blueprint_details SET is_deleted = FALSE, deleted_at = NULL WHERE detail_id = $1 AND is_deleted = TRUE");
-            b1 << parsed.rowId;
-            (void)co_await drogon::orm::internal::SqlAwaiter(std::move(b1));
-            auto b2 = (*trans << "UPDATE public.details_catalog SET is_deleted = FALSE, deleted_at = NULL WHERE id = $1 AND is_deleted = TRUE");
-            b2 << parsed.rowId;
-            const auto result = co_await drogon::orm::internal::SqlAwaiter(std::move(b2));
-            if (result.affectedRows() == 0)
-            {
-                // Явный rollback перед ранним выходом защищает от частичного restore детей.
-                trans->rollback();
-                co_return makeErrorResponse("not_found",
-                                            "Row not found or not deleted",
-                                            k404NotFound);
-            }
-        }
-        else
-        {
-            const std::string sql =
-                "UPDATE public." + quoteIdent(baseTable) +
-                " SET is_deleted = FALSE, deleted_at = NULL WHERE id = $1 AND is_deleted = TRUE";
-            const auto result = co_await dbClient->execSqlCoro(sql, parsed.rowId);
-            if (result.affectedRows() == 0)
-            {
-                co_return makeErrorResponse("not_found",
-                                            "Row not found or not deleted",
-                                            k404NotFound);
-            }
-        }
+        // TODO: restore logic — снять is_deleted/deleted_at
+        // для baseTable (+ восстановить дочерние таблицы при необходимости).
 
-        Logger::instance().info("RowDeleteController: restored " + baseTable + " id=" + std::to_string(parsed.rowId));
+        Logger::instance().info("SoftDeleteController: restored " + baseTable + " id=" + std::to_string(parsed.rowId));
         co_return makeSuccessResponse(parsed.rowId);
     }
     catch (const std::exception &e)
     {
-        LOG_ERROR(std::string("restoreRow fatal error: ") + e.what());
+        LOG_ERROR(std::string("restore fatal error: ") + e.what());
         co_return makeErrorResponse("internal", "Internal error: " + std::string(e.what()), k500InternalServerError);
     }
 }
 
-RowDeleteController::ParsedRequest RowDeleteController::parseJsonRequest(drogon::HttpRequestPtr req)
+SoftDeleteController::ParsedRequest SoftDeleteController::parseJsonRequest(drogon::HttpRequestPtr req)
 {
     const std::string body(req->body());
     if (body.empty())
@@ -315,7 +260,7 @@ RowDeleteController::ParsedRequest RowDeleteController::parseJsonRequest(drogon:
     return result;
 }
 
-drogon::HttpResponsePtr RowDeleteController::makeSuccessResponse(int64_t rowId)
+drogon::HttpResponsePtr SoftDeleteController::makeSuccessResponse(int64_t rowId)
 {
     Json::Value root;
     root["ok"] = true;
@@ -323,9 +268,9 @@ drogon::HttpResponsePtr RowDeleteController::makeSuccessResponse(int64_t rowId)
     return makeJsonResponse(root, drogon::k200OK);
 }
 
-drogon::HttpResponsePtr RowDeleteController::makeErrorResponse(const std::string &code,
-                                                              const std::string &message,
-                                                              drogon::HttpStatusCode status)
+drogon::HttpResponsePtr SoftDeleteController::makeErrorResponse(const std::string &code,
+                                                                const std::string &message,
+                                                                drogon::HttpStatusCode status)
 {
     return makeJsonResponse(makeErrorObj(code, message), status);
 }

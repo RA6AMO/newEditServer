@@ -45,7 +45,7 @@ void applyPurgerConfig(const Json::Value &config, SoftDeletePurgerConfig &cfg)
 
 void SoftDeletePurgerPlugin::initAndStart(const Json::Value &config)
 {
-    deleteService_ = std::make_shared<RowDeleteService>();
+    deleteService_ = std::make_shared<HardDeleteService>();
 
     if (config.isMember("purgers") && config["purgers"].isArray())
     {

@@ -51,6 +51,7 @@ inline const std::unordered_map<std::string, std::string> kTableObjectTypes = {
     {"details_catalog", "detail"},
     {"blueprint_details", "blueprint_detail"},
     {"tech_process_catalog", "tech_process"},
+    {"tech_process_versions", "tech_process_version"},
 };
 
 inline bool tryGetTableNameById(int nodeId, std::string &outName)

@@ -9,6 +9,7 @@
 #include <drogon/utils/Utilities.h>
 #include <json/reader.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cctype>
 #include <optional>
@@ -104,28 +105,68 @@ bool isSafeIdentifier(const std::string &name)
     return true;
 }
 
-std::string extractExtension(const std::string &filename)
-{
-    const auto pos = filename.find_last_of('.');
-    if (pos == std::string::npos || pos + 1 >= filename.size())
-    {
-        return {};
-    }
-    return filename.substr(pos + 1);
-}
-
 std::string buildObjectKey(int64_t versionId,
                            const std::string &dbName,
-                           const std::string &filename)
+                           const std::string &relativePath)
 {
-    std::string key = "tech_process_versions/" + std::to_string(versionId) + "/" +
-                      dbName + "_" + drogon::utils::getUuid(true);
-    const std::string ext = extractExtension(filename);
-    if (!ext.empty())
+    return "tech_process_versions/" + std::to_string(versionId) + "/" + dbName + "/" + relativePath;
+}
+
+std::optional<std::string> extractRequiredNonEmptyString(const Json::Value &item, const char *fieldName)
+{
+    if (!item.isMember(fieldName) || !item[fieldName].isString())
     {
-        key += "." + ext;
+        return std::nullopt;
     }
-    return key;
+    const std::string value = item[fieldName].asString();
+    if (value.empty())
+    {
+        return std::nullopt;
+    }
+    return value;
+}
+
+std::optional<std::string> normalizeRelativePath(const Json::Value &item)
+{
+    const auto rawPath = extractRequiredNonEmptyString(item, "relativePath");
+    if (!rawPath)
+    {
+        return std::nullopt;
+    }
+
+    std::string normalized = *rawPath;
+    std::replace(normalized.begin(), normalized.end(), '\\', '/');
+
+    if (normalized.empty() || normalized.front() == '/' || normalized.back() == '/')
+    {
+        return std::nullopt;
+    }
+
+    size_t segmentStart = 0;
+    while (segmentStart < normalized.size())
+    {
+        const size_t slashPos = normalized.find('/', segmentStart);
+        const size_t segmentEnd = (slashPos == std::string::npos) ? normalized.size() : slashPos;
+        const std::string segment = normalized.substr(segmentStart, segmentEnd - segmentStart);
+        if (segment.empty() || segment == "." || segment == "..")
+        {
+            return std::nullopt;
+        }
+        for (const char c : segment)
+        {
+            if (static_cast<unsigned char>(c) < 0x20)
+            {
+                return std::nullopt;
+            }
+        }
+        if (slashPos == std::string::npos)
+        {
+            break;
+        }
+        segmentStart = slashPos + 1;
+    }
+
+    return normalized;
 }
 
 struct HttpError
@@ -140,6 +181,15 @@ void throwBadRequest(const std::string &message)
 {
     throw HttpError{"bad_request", message, drogon::k400BadRequest, Json::Value(Json::objectValue)};
 }
+
+struct ManifestFileMeta
+{
+    std::string partName;
+    std::string relativePath;
+    std::string filenameOriginal;
+    int64_t sizeBytes = 0;
+    const drogon::HttpFile *filePart = nullptr;
+};
 } // namespace
 
 drogon::Task<drogon::HttpResponsePtr> TechProcessFilesUploadController::uploadBatch(drogon::HttpRequestPtr req)
@@ -204,14 +254,6 @@ drogon::Task<drogon::HttpResponsePtr> TechProcessFilesUploadController::uploadBa
             throwBadRequest("Invalid payload: dbName is required and must be safe identifier");
         }
 
-        const std::string correlationId = payload.isMember("correlationId") && payload["correlationId"].isString()
-                                              ? payload["correlationId"].asString()
-                                              : std::string();
-        if (correlationId.empty())
-        {
-            throwBadRequest("Invalid payload: correlationId is required");
-        }
-
         const Json::Value filesManifest = payload["files"];
         if (!filesManifest.isArray() || filesManifest.empty())
         {
@@ -220,7 +262,7 @@ drogon::Task<drogon::HttpResponsePtr> TechProcessFilesUploadController::uploadBa
 
         auto dbClient = drogon::app().getDbClient("default");
         {
-            auto binder = (*dbClient << "SELECT id FROM public.tech_process_versions WHERE id = $1 AND is_deleted = false");
+            auto binder = (*dbClient << "SELECT id FROM public.tech_process_versions WHERE id = $1");
             binder << versionId;
             const auto rows = co_await drogon::orm::internal::SqlAwaiter(std::move(binder));
             if (rows.empty())
@@ -231,23 +273,10 @@ drogon::Task<drogon::HttpResponsePtr> TechProcessFilesUploadController::uploadBa
             }
         }
 
-        {
-            auto binder = (*dbClient << "SELECT 1 FROM public.tech_process_files WHERE version_id = $1 AND correlation_id = $2 LIMIT 1");
-            binder << versionId << correlationId;
-            const auto rows = co_await drogon::orm::internal::SqlAwaiter(std::move(binder));
-            if (!rows.empty())
-            {
-                Json::Value details(Json::objectValue);
-                details["versionId"] = static_cast<Json::Int64>(versionId);
-                details["correlationId"] = correlationId;
-                co_return makeJsonResponse(makeErrorObj("conflict", "Batch already uploaded for correlationId", details),
-                                           k409Conflict);
-            }
-        }
-
         const auto &filesMap = parser.getFilesMap();
         std::unordered_set<std::string> usedPartNames;
-        std::vector<std::pair<std::string, const drogon::HttpFile *>> orderedFiles;
+        std::unordered_set<std::string> usedRelativePaths;
+        std::vector<ManifestFileMeta> orderedFiles;
         orderedFiles.reserve(filesManifest.size());
 
         for (Json::ArrayIndex i = 0; i < filesManifest.size(); ++i)
@@ -258,17 +287,50 @@ drogon::Task<drogon::HttpResponsePtr> TechProcessFilesUploadController::uploadBa
                 throwBadRequest("Invalid payload: files item must be object");
             }
 
-            const std::string partName = item.isMember("partName") && item["partName"].isString()
-                                             ? item["partName"].asString()
-                                             : ("file_" + std::to_string(i));
+            const auto partNameOpt = extractRequiredNonEmptyString(item, "partName");
+            if (!partNameOpt)
+            {
+                throwBadRequest("Invalid payload: files.partName is required");
+            }
+            const std::string &partName = *partNameOpt;
+            if (usedPartNames.find(partName) != usedPartNames.end())
+            {
+                throwBadRequest("Invalid payload: duplicate files.partName: " + partName);
+            }
 
             auto it = filesMap.find(partName);
             if (it == filesMap.end())
             {
                 throwBadRequest("Missing file part for payload file item: " + partName);
             }
+
+            const auto relativePathOpt = normalizeRelativePath(item);
+            if (!relativePathOpt)
+            {
+                throwBadRequest("Invalid payload: files.relativePath is required and must be valid");
+            }
+            const std::string &relativePath = *relativePathOpt;
+            if (usedRelativePaths.find(relativePath) != usedRelativePaths.end())
+            {
+                throwBadRequest("Invalid payload: duplicate files.relativePath: " + relativePath);
+            }
+
+            const auto filenameOriginalOpt = extractRequiredNonEmptyString(item, "filenameOriginal");
+            if (!filenameOriginalOpt)
+            {
+                throwBadRequest("Invalid payload: files.filenameOriginal is required");
+            }
+
+            const auto sizeBytesOpt = item.isMember("sizeBytes") ? parseInt64Loose(item["sizeBytes"]) : std::nullopt;
+            if (!sizeBytesOpt || *sizeBytesOpt < 0)
+            {
+                throwBadRequest("Invalid payload: files.sizeBytes must be non-negative integer");
+            }
+
             usedPartNames.insert(partName);
-            orderedFiles.push_back({partName, &it->second});
+            usedRelativePaths.insert(relativePath);
+            orderedFiles.push_back(
+                ManifestFileMeta{partName, relativePath, *filenameOriginalOpt, *sizeBytesOpt, &it->second});
         }
 
         for (const auto &kv : filesMap)
@@ -296,14 +358,10 @@ drogon::Task<drogon::HttpResponsePtr> TechProcessFilesUploadController::uploadBa
 
         for (size_t i = 0; i < orderedFiles.size(); ++i)
         {
-            const auto &filePart = *orderedFiles[i].second;
-            const std::string filename = filePart.getFileName();
-            const std::string objectKey = buildObjectKey(versionId, dbName, filename.empty() ? "file.bin" : filename);
-            const std::string mimeType = filesManifest[static_cast<Json::ArrayIndex>(i)].isMember("mime") &&
-                                                 filesManifest[static_cast<Json::ArrayIndex>(i)]["mime"].isString() &&
-                                                 !filesManifest[static_cast<Json::ArrayIndex>(i)]["mime"].asString().empty()
-                                             ? filesManifest[static_cast<Json::ArrayIndex>(i)]["mime"].asString()
-                                             : "application/octet-stream";
+            const auto &manifestFile = orderedFiles[i];
+            const auto &filePart = *manifestFile.filePart;
+            const std::string objectKey = buildObjectKey(versionId, dbName, manifestFile.relativePath);
+            const std::string mimeType = "application/octet-stream";
             const auto content = filePart.fileContent();
             std::vector<uint8_t> data(content.begin(), content.end());
             if (data.empty())
@@ -315,7 +373,7 @@ drogon::Task<drogon::HttpResponsePtr> TechProcessFilesUploadController::uploadBa
             {
                 const std::string minioErr = minio.lastError();
                 LOG_ERROR(std::string("TechProcessFilesUploadController storage_error: versionId=") +
-                          std::to_string(versionId) + " correlationId=" + correlationId +
+                          std::to_string(versionId) +
                           " objectKey=" + objectKey + " minioError=" + minioErr);
                 Json::Value details(Json::objectValue);
                 details["bucket"] = bucket;
@@ -329,16 +387,16 @@ drogon::Task<drogon::HttpResponsePtr> TechProcessFilesUploadController::uploadBa
             uploadedObjects.push_back({bucket, objectKey});
 
             auto binder = (*trans << "INSERT INTO public.tech_process_files "
-                                     "(version_id, bucket, object_key, correlation_id, filename_original, mime_type, "
-                                     "size_bytes, is_primary) "
+                                     "(version_id, bucket, object_key, filename_original, mime_type, "
+                                     "size_bytes, relative_path, is_primary) "
                                      "VALUES ($1,$2,$3,$4,$5,$6,$7,$8)");
             binder << versionId
                    << bucket
                    << objectKey
-                   << correlationId
-                   << filename
+                   << manifestFile.filenameOriginal
                    << mimeType
-                   << static_cast<int64_t>(data.size())
+                   << manifestFile.sizeBytes
+                   << manifestFile.relativePath
                    << (i == 0);
             (void)co_await drogon::orm::internal::SqlAwaiter(std::move(binder));
         }
@@ -347,7 +405,6 @@ drogon::Task<drogon::HttpResponsePtr> TechProcessFilesUploadController::uploadBa
         root["ok"] = true;
         root["data"]["versionId"] = static_cast<Json::Int64>(versionId);
         root["data"]["dbName"] = dbName;
-        root["data"]["correlationId"] = correlationId;
         co_return makeJsonResponse(root, k200OK);
     }
     catch (const HttpError &e)
@@ -412,9 +469,14 @@ drogon::Task<drogon::HttpResponsePtr> TechProcessFilesUploadController::uploadBa
         }
 
         const std::string dbError = e.base().what();
+        if (dbError.find("ux_tech_process_files_version_relative_path") != std::string::npos)
+        {
+            co_return makeJsonResponse(makeErrorObj("conflict", "Relative path already exists in this version"),
+                                       k409Conflict);
+        }
         if (dbError.find("duplicate key value violates unique constraint") != std::string::npos)
         {
-            co_return makeJsonResponse(makeErrorObj("conflict", "Batch already uploaded for correlationId"),
+            co_return makeJsonResponse(makeErrorObj("conflict", "Duplicate file object for this version"),
                                        k409Conflict);
         }
 

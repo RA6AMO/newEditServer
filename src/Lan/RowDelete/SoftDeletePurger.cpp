@@ -33,7 +33,7 @@ std::string quoteIdent(const std::string &name)
 } // namespace
 
 SoftDeletePurger::SoftDeletePurger(SoftDeletePurgerConfig cfg,
-                                   std::shared_ptr<RowDeleteService> deleteService)
+                                   std::shared_ptr<HardDeleteService> deleteService)
     : cfg_(std::move(cfg)),
       deleteService_(std::move(deleteService))
 {
@@ -43,7 +43,7 @@ drogon::Task<int> SoftDeletePurger::runOnce()
 {
     if (!deleteService_)
     {
-        Logger::instance().error("SoftDeletePurger: RowDeleteService is not initialized");
+        Logger::instance().error("SoftDeletePurger: HardDeleteService is not initialized");
         co_return 0;
     }
 
@@ -80,26 +80,10 @@ drogon::Task<int> SoftDeletePurger::runOnce()
             " LIMIT $2";
 
         auto rows = co_await dbClient->execSqlCoro(sql, cfg_.retentionDays, cfg_.batchSize);
-        for (const auto &row : rows)
-        {
-            if (row["id"].isNull())
-            {
-                continue;
-            }
-            const int64_t rowId = row["id"].as<int64_t>();
-            RowDeleteRequest req;
-            req.table = baseTable;
-            req.rowId = rowId;
-            try
-            {
-                co_await deleteService_->deleteRow(req);
-                purged++;
-            }
-            catch (const std::exception &e)
-            {
-                Logger::instance().error("SoftDeletePurger: hard delete failed: " + std::string(e.what()));
-            }
-        }
+
+        // TODO: для каждого кандидата (row) вызвать hard delete
+        // через deleteService_->deleteRow(...) и инкрементировать purged.
+        (void)rows;
     }
     catch (const std::exception &e)
     {

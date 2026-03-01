@@ -494,6 +494,7 @@ drogon::Task<drogon::HttpResponsePtr> RowController::createBlueprintWithFile(dro
         root["data"]["global_id"] = static_cast<Json::Int64>(blueprintGlobalId);
         co_return makeJsonResponse(root, k200OK);
     }
+    
     catch (const std::exception &e)
     {
         if (uploaded)

@@ -9,19 +9,19 @@
 #include <cstdint>
 #include <string>
 
-/// Контроллер для soft delete записи.
-/// Маршрут: POST /row/delete
+/// Контроллер soft delete / restore.
+/// Маршруты: POST /row/delete, POST /row/restore
 /// Ожидает JSON: { "table": "...", "rowId": 123 }
-class RowDeleteController : public drogon::HttpController<RowDeleteController>
+class SoftDeleteController : public drogon::HttpController<SoftDeleteController>
 {
 public:
     METHOD_LIST_BEGIN
-    ADD_METHOD_TO(RowDeleteController::deleteRow, "/row/delete", drogon::Post);
-    ADD_METHOD_TO(RowDeleteController::restoreRow, "/row/restore", drogon::Post);
+    ADD_METHOD_TO(SoftDeleteController::softDelete, "/row/delete", drogon::Post);
+    ADD_METHOD_TO(SoftDeleteController::restore, "/row/restore", drogon::Post);
     METHOD_LIST_END
 
-    drogon::Task<drogon::HttpResponsePtr> deleteRow(drogon::HttpRequestPtr req);
-    drogon::Task<drogon::HttpResponsePtr> restoreRow(drogon::HttpRequestPtr req);
+    drogon::Task<drogon::HttpResponsePtr> softDelete(drogon::HttpRequestPtr req);
+    drogon::Task<drogon::HttpResponsePtr> restore(drogon::HttpRequestPtr req);
 
 private:
     struct ParsedRequest

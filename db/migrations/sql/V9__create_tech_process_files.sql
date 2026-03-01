@@ -12,8 +12,7 @@ CREATE TABLE IF NOT EXISTS public.tech_process_files (
     -- ссылка на файл в MinIO
     bucket TEXT NOT NULL,
     object_key TEXT NOT NULL,
-    -- correlation_id handshake c клиентом для идемпотентного batch upload
-    correlation_id TEXT NOT NULL,
+    relative_path TEXT NOT NULL,
     filename_original TEXT NULL,
     mime_type TEXT NULL,
     size_bytes BIGINT NULL,
@@ -24,14 +23,12 @@ CREATE TABLE IF NOT EXISTS public.tech_process_files (
     -- служебные поля
     notes TEXT NULL,
 
-    -- soft delete
-    is_deleted BOOLEAN NOT NULL DEFAULT false,
-    deleted_at TIMESTAMPTZ NULL,
-
     -- временные метки
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 
+    CONSTRAINT tech_process_files_relative_path_nonempty_chk
+      CHECK (btrim(relative_path) <> ''),
     CONSTRAINT tech_process_files_size_nonnegative_chk
       CHECK (size_bytes IS NULL OR size_bytes >= 0)
 );
@@ -39,13 +36,13 @@ CREATE TABLE IF NOT EXISTS public.tech_process_files (
 CREATE INDEX IF NOT EXISTS idx_tech_process_files_version_id
     ON public.tech_process_files (version_id);
 
--- в рамках одного batch (version_id, correlation_id) несколько файлов с разными object_key;
--- уникальность (version_id, correlation_id, object_key) для идемпотентности и защиты от дубликатов
-CREATE UNIQUE INDEX IF NOT EXISTS ux_tech_process_files_version_correlation_object
-    ON public.tech_process_files (version_id, correlation_id, object_key);
+-- уникальность object_key в рамках версии
+-- защищает от повторной записи одного и того же объекта для version_id
+CREATE UNIQUE INDEX IF NOT EXISTS ux_tech_process_files_version_object
+    ON public.tech_process_files (version_id, object_key);
 
-CREATE INDEX IF NOT EXISTS idx_tech_process_files_soft_delete
-    ON public.tech_process_files (is_deleted, deleted_at);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_tech_process_files_version_relative_path
+    ON public.tech_process_files (version_id, relative_path);
 
 -- Trigger function: sync_file_version_quantity
 -- Что делает:
@@ -53,7 +50,7 @@ CREATE INDEX IF NOT EXISTS idx_tech_process_files_soft_delete
 -- - AFTER UPDATE: если version_id изменился, пересчитывает для OLD.version_id и NEW.version_id.
 -- - AFTER DELETE: пересчитывает количество файлов для OLD.version_id.
 -- Важно:
--- - Считает все записи (включая is_deleted = true), по требованиям бизнес-логики.
+-- - Считает все записи в таблице для version_id.
 CREATE OR REPLACE FUNCTION public.sync_file_version_quantity()
 RETURNS TRIGGER
 LANGUAGE plpgsql
