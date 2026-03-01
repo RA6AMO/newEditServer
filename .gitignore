@@ -37,6 +37,9 @@ compile_commands.json
 *.tmp
 *.temp
 
+### Runtime upload temp files (Drogon multipart)
+uploads/tmp/
+
 ### Editor / IDE
 .vscode/
 .idea/
