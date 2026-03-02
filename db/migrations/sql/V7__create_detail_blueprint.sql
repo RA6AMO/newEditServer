@@ -47,12 +47,12 @@ CREATE TABLE IF NOT EXISTS public.blueprint_details (
     CONSTRAINT blueprint_details_detail_pair_fk
       FOREIGN KEY (detail_id, detail_global_id)
       REFERENCES public.details_catalog(id, global_id)
-      ON DELETE CASCADE
+      ON DELETE RESTRICT
       ON UPDATE CASCADE,
     CONSTRAINT blueprint_details_detail_part_number_fk
       FOREIGN KEY (detail_id, blue_code)
       REFERENCES public.details_catalog(id, part_number)
-      ON DELETE CASCADE
+      ON DELETE RESTRICT
       ON UPDATE CASCADE,
     CONSTRAINT blueprint_details_global_id_fk
       FOREIGN KEY (global_id)

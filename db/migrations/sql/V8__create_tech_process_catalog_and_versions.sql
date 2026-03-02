@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS public.tech_process_catalog (
     CONSTRAINT tech_process_catalog_detail_pair_fk
       FOREIGN KEY (detail_id, detail_global_id)
       REFERENCES public.details_catalog(id, global_id)
-      ON DELETE CASCADE
+      ON DELETE RESTRICT
       ON UPDATE CASCADE,
     CONSTRAINT tech_process_catalog_detail_code_uniq UNIQUE (detail_id, process_code),
     CONSTRAINT tech_process_catalog_global_id_fk
@@ -262,7 +262,7 @@ CREATE TABLE IF NOT EXISTS public.tech_process_versions (
     id BIGSERIAL PRIMARY KEY,
 
     -- techc_process_id: глобальный идентификатор карточки техпроцесса
-    techc_process_id BIGINT NOT NULL REFERENCES public.tech_process_catalog(global_id) ON DELETE CASCADE,
+    techc_process_id BIGINT NOT NULL REFERENCES public.tech_process_catalog(global_id) ON DELETE RESTRICT,
 
     -- версия/ревизия и статус
     versionname_num INTEGER NOT NULL,

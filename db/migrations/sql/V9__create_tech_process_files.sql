@@ -7,7 +7,8 @@ CREATE TABLE IF NOT EXISTS public.tech_process_files (
     id BIGSERIAL PRIMARY KEY,
 
     -- version_id: ссылка на версию техпроцесса
-    version_id BIGINT NOT NULL REFERENCES public.tech_process_versions(id) ON DELETE CASCADE,
+    -- hard delete родителя блокируется, пока есть дети
+    version_id BIGINT NOT NULL REFERENCES public.tech_process_versions(id) ON DELETE RESTRICT,
 
     -- ссылка на файл в MinIO
     bucket TEXT NOT NULL,

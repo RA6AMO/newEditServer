@@ -7,7 +7,8 @@ CREATE TABLE IF NOT EXISTS public.detail_images (
     id BIGSERIAL PRIMARY KEY,
 
     -- detail_id: ссылка на деталь (1 деталь -> N изображений)
-    detail_id BIGINT NOT NULL REFERENCES public.details_catalog(id) ON DELETE CASCADE,
+    -- hard delete родителя блокируется, пока есть дети
+    detail_id BIGINT NOT NULL REFERENCES public.details_catalog(id) ON DELETE RESTRICT,
 
     -- slot: имя колонки в details_catalog, к которой относится изображение (например: 'image_preview')
     slot TEXT NOT NULL,

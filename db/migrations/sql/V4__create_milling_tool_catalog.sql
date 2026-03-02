@@ -149,7 +149,8 @@ CREATE TABLE IF NOT EXISTS public.milling_tool_images (
     id BIGSERIAL PRIMARY KEY,
 
     -- tool_id: ссылка на инструмент (1 инструмент -> N изображений)
-    tool_id BIGINT NOT NULL REFERENCES public.milling_tool_catalog(id) ON DELETE CASCADE,
+    -- hard delete родителя блокируется, пока есть дети
+    tool_id BIGINT NOT NULL REFERENCES public.milling_tool_catalog(id) ON DELETE RESTRICT,
 
     -- slot: имя колонки в milling_tool_catalog, к которой относится изображение (например: 'image_exists')
     slot TEXT NOT NULL,
@@ -166,14 +167,19 @@ CREATE TABLE IF NOT EXISTS public.milling_tool_images (
     small_mime_type TEXT NULL,
     small_size_bytes BIGINT NULL,
 
+    -- soft delete
+    is_deleted BOOLEAN NOT NULL DEFAULT false,
+    deleted_at TIMESTAMPTZ NULL,
+
     -- временные метки
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- 1 изображение на 1 image_* ячейку (по слоту) для конкретного инструмента
-ALTER TABLE public.milling_tool_images
-  ADD CONSTRAINT milling_tool_images_tool_slot_uniq UNIQUE (tool_id, slot);
+-- одно активное изображение на slot для конкретного инструмента
+CREATE UNIQUE INDEX IF NOT EXISTS ux_milling_tool_images_tool_slot_active
+    ON public.milling_tool_images (tool_id, slot)
+    WHERE is_deleted = false;
 
 -- FK: image_exists -> milling_tool_images.id
 ALTER TABLE public.milling_tool_catalog
@@ -189,6 +195,9 @@ CREATE INDEX IF NOT EXISTS idx_milling_tool_images_tool_id
 CREATE INDEX IF NOT EXISTS idx_milling_tool_images_tool_id_slot
     ON public.milling_tool_images (tool_id, slot);
 
+CREATE INDEX IF NOT EXISTS idx_milling_tool_images_soft_delete
+    ON public.milling_tool_images (is_deleted, deleted_at);
+
 -- Sync-триггер: изменения в milling_tool_images синхронизируют соответствующую image_* колонку в milling_tool_catalog
 CREATE OR REPLACE FUNCTION public.sync_milling_tool_images_to_catalog()
 RETURNS TRIGGER
@@ -196,21 +205,26 @@ LANGUAGE plpgsql
 AS $$
 BEGIN
   IF (TG_OP = 'INSERT') THEN
-    EXECUTE format('UPDATE public.milling_tool_catalog SET %I = $1 WHERE id = $2', NEW.slot)
-      USING NEW.id, NEW.tool_id;
+    IF (NEW.is_deleted = false) THEN
+      EXECUTE format('UPDATE public.milling_tool_catalog SET %I = $1 WHERE id = $2', NEW.slot)
+        USING NEW.id, NEW.tool_id;
+    END IF;
     RETURN NEW;
   END IF;
 
   IF (TG_OP = 'UPDATE') THEN
-    -- если картинку переместили на другой tool/slot, сначала очистим старую ячейку (только если она указывала на OLD.id)
-    IF (NEW.tool_id <> OLD.tool_id) OR (NEW.slot <> OLD.slot) THEN
+    -- если картинку переместили/переименовали/поменяли soft-статус,
+    -- сначала очистим старую ячейку (только если она указывала на OLD.id)
+    IF (NEW.tool_id <> OLD.tool_id) OR (NEW.slot <> OLD.slot) OR (NEW.is_deleted <> OLD.is_deleted) THEN
       EXECUTE format('UPDATE public.milling_tool_catalog SET %I = NULL WHERE id = $1 AND %I = $2', OLD.slot, OLD.slot)
         USING OLD.tool_id, OLD.id;
     END IF;
 
-    -- затем выставим новую ячейку
-    EXECUTE format('UPDATE public.milling_tool_catalog SET %I = $1 WHERE id = $2', NEW.slot)
-      USING NEW.id, NEW.tool_id;
+    IF (NEW.is_deleted = false) THEN
+      -- затем выставим новую ячейку
+      EXECUTE format('UPDATE public.milling_tool_catalog SET %I = $1 WHERE id = $2', NEW.slot)
+        USING NEW.id, NEW.tool_id;
+    END IF;
 
     RETURN NEW;
   END IF;
