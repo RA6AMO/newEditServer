@@ -45,6 +45,15 @@ inline const std::unordered_map<std::string, std::string> kTableMinioBySlot = {
     {"details_catalog", "detail_images"},
 };
 
+// Таблицы с поддержкой soft delete (is_deleted, deleted_at).
+inline const std::unordered_set<std::string> kSoftDeleteTables = {
+    "milling_tool_catalog",
+    "details_catalog",
+    "blueprint_details",
+    "tech_process_catalog",
+    "tech_process_versions"
+};
+
 // Маппинг базовой таблицы -> object_type для global_object_registry.
 inline const std::unordered_map<std::string, std::string> kTableObjectTypes = {
     {"milling_tool_catalog", "milling_tool"},

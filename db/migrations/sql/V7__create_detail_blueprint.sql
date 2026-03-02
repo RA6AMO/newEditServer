@@ -242,3 +242,31 @@ CREATE TRIGGER trg_sync_blueprint_details_count
 AFTER INSERT OR UPDATE OR DELETE ON public.blueprint_details
 FOR EACH ROW
 EXECUTE FUNCTION public.sync_blueprint_details_count();
+
+-- Trigger function: prevent_restore_when_parent_deleted_blueprint_details
+-- Что делает:
+-- - BEFORE UPDATE OF is_deleted, deleted_at на blueprint_details
+--   запрещает restore (is_deleted=false), если родитель details_catalog помечен is_deleted=true.
+CREATE OR REPLACE FUNCTION public.prevent_restore_when_parent_deleted_blueprint_details()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF NEW.is_deleted = false AND (OLD.is_deleted = true OR OLD.deleted_at IS NOT NULL) THEN
+    IF EXISTS (
+      SELECT 1 FROM public.details_catalog d
+      WHERE d.id = NEW.detail_id AND d.is_deleted = true
+    ) THEN
+      RAISE EXCEPTION 'Cannot restore blueprint_details: parent details_catalog(id=%) is soft-deleted. Restore parent first.', NEW.detail_id;
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_prevent_restore_when_parent_deleted_blueprint_details ON public.blueprint_details;
+
+CREATE TRIGGER trg_prevent_restore_when_parent_deleted_blueprint_details
+BEFORE UPDATE OF is_deleted, deleted_at ON public.blueprint_details
+FOR EACH ROW
+EXECUTE FUNCTION public.prevent_restore_when_parent_deleted_blueprint_details();

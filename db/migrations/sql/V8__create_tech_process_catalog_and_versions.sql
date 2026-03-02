@@ -399,3 +399,59 @@ CREATE TRIGGER trg_validate_tech_process_current_version
 BEFORE INSERT OR UPDATE OF version_of_process ON public.tech_process_catalog
 FOR EACH ROW
 EXECUTE FUNCTION public.validate_tech_process_current_version();
+
+-- Trigger function: prevent_restore_when_parent_deleted_tech_process_catalog
+-- Что делает:
+-- - BEFORE UPDATE OF is_deleted, deleted_at на tech_process_catalog
+--   запрещает restore (is_deleted=false), если родитель details_catalog помечен is_deleted=true.
+CREATE OR REPLACE FUNCTION public.prevent_restore_when_parent_deleted_tech_process_catalog()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF NEW.is_deleted = false AND (OLD.is_deleted = true OR OLD.deleted_at IS NOT NULL) THEN
+    IF EXISTS (
+      SELECT 1 FROM public.details_catalog d
+      WHERE d.id = NEW.detail_id AND d.is_deleted = true
+    ) THEN
+      RAISE EXCEPTION 'Cannot restore tech_process_catalog: parent details_catalog(id=%) is soft-deleted. Restore parent first.', NEW.detail_id;
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_prevent_restore_when_parent_deleted_tech_process_catalog ON public.tech_process_catalog;
+
+CREATE TRIGGER trg_prevent_restore_when_parent_deleted_tech_process_catalog
+BEFORE UPDATE OF is_deleted, deleted_at ON public.tech_process_catalog
+FOR EACH ROW
+EXECUTE FUNCTION public.prevent_restore_when_parent_deleted_tech_process_catalog();
+
+-- Trigger function: prevent_restore_when_parent_deleted_tech_process_versions
+-- Что делает:
+-- - BEFORE UPDATE OF is_deleted, deleted_at на tech_process_versions
+--   запрещает restore (is_deleted=false), если родитель tech_process_catalog помечен is_deleted=true.
+CREATE OR REPLACE FUNCTION public.prevent_restore_when_parent_deleted_tech_process_versions()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF NEW.is_deleted = false AND (OLD.is_deleted = true OR OLD.deleted_at IS NOT NULL) THEN
+    IF EXISTS (
+      SELECT 1 FROM public.tech_process_catalog t
+      WHERE t.global_id = NEW.techc_process_id AND t.is_deleted = true
+    ) THEN
+      RAISE EXCEPTION 'Cannot restore tech_process_versions: parent tech_process_catalog(global_id=%) is soft-deleted. Restore parent first.', NEW.techc_process_id;
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_prevent_restore_when_parent_deleted_tech_process_versions ON public.tech_process_versions;
+
+CREATE TRIGGER trg_prevent_restore_when_parent_deleted_tech_process_versions
+BEFORE UPDATE OF is_deleted, deleted_at ON public.tech_process_versions
+FOR EACH ROW
+EXECUTE FUNCTION public.prevent_restore_when_parent_deleted_tech_process_versions();

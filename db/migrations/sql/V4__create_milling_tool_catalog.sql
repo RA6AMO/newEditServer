@@ -245,3 +245,31 @@ CREATE TRIGGER trg_sync_milling_tool_images_to_catalog
 AFTER INSERT OR UPDATE OR DELETE ON public.milling_tool_images
 FOR EACH ROW
 EXECUTE FUNCTION public.sync_milling_tool_images_to_catalog();
+
+-- Trigger function: prevent_restore_when_parent_deleted_milling_tool_images
+-- Что делает:
+-- - BEFORE UPDATE OF is_deleted, deleted_at на milling_tool_images
+--   запрещает restore (is_deleted=false), если родитель milling_tool_catalog помечен is_deleted=true.
+CREATE OR REPLACE FUNCTION public.prevent_restore_when_parent_deleted_milling_tool_images()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF NEW.is_deleted = false AND (OLD.is_deleted = true OR OLD.deleted_at IS NOT NULL) THEN
+    IF EXISTS (
+      SELECT 1 FROM public.milling_tool_catalog t
+      WHERE t.id = NEW.tool_id AND t.is_deleted = true
+    ) THEN
+      RAISE EXCEPTION 'Cannot restore milling_tool_images: parent milling_tool_catalog(id=%) is soft-deleted. Restore parent first.', NEW.tool_id;
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_prevent_restore_when_parent_deleted_milling_tool_images ON public.milling_tool_images;
+
+CREATE TRIGGER trg_prevent_restore_when_parent_deleted_milling_tool_images
+BEFORE UPDATE OF is_deleted, deleted_at ON public.milling_tool_images
+FOR EACH ROW
+EXECUTE FUNCTION public.prevent_restore_when_parent_deleted_milling_tool_images();

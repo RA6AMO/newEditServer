@@ -121,3 +121,31 @@ CREATE TRIGGER trg_sync_detail_images_to_catalog
 AFTER INSERT OR UPDATE OR DELETE ON public.detail_images
 FOR EACH ROW
 EXECUTE FUNCTION public.sync_detail_images_to_catalog();
+
+-- Trigger function: prevent_restore_when_parent_deleted_detail_images
+-- Что делает:
+-- - BEFORE UPDATE OF is_deleted, deleted_at на detail_images
+--   запрещает restore (is_deleted=false), если родитель details_catalog помечен is_deleted=true.
+CREATE OR REPLACE FUNCTION public.prevent_restore_when_parent_deleted_detail_images()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF NEW.is_deleted = false AND (OLD.is_deleted = true OR OLD.deleted_at IS NOT NULL) THEN
+    IF EXISTS (
+      SELECT 1 FROM public.details_catalog d
+      WHERE d.id = NEW.detail_id AND d.is_deleted = true
+    ) THEN
+      RAISE EXCEPTION 'Cannot restore detail_images: parent details_catalog(id=%) is soft-deleted. Restore parent first.', NEW.detail_id;
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_prevent_restore_when_parent_deleted_detail_images ON public.detail_images;
+
+CREATE TRIGGER trg_prevent_restore_when_parent_deleted_detail_images
+BEFORE UPDATE OF is_deleted, deleted_at ON public.detail_images
+FOR EACH ROW
+EXECUTE FUNCTION public.prevent_restore_when_parent_deleted_detail_images();

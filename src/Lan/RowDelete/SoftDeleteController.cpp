@@ -140,6 +140,11 @@ drogon::Task<drogon::HttpResponsePtr> SoftDeleteController::softDelete(drogon::H
             Logger::instance().error("SoftDeleteController: table is not supported: " + parsed.table);
             co_return makeErrorResponse("bad_request", "Table is not supported", k400BadRequest);
         }
+        if (kSoftDeleteTables.find(baseTable) == kSoftDeleteTables.end())
+        {
+            Logger::instance().error("SoftDeleteController: table does not support soft delete: " + baseTable);
+            co_return makeErrorResponse("bad_request", "Table does not support soft delete", k400BadRequest);
+        }
         if (!isSafeIdentifier(baseTable))
         {
             Logger::instance().error("SoftDeleteController: unsafe table name: " + baseTable);
@@ -150,8 +155,16 @@ drogon::Task<drogon::HttpResponsePtr> SoftDeleteController::softDelete(drogon::H
             co_return makeErrorResponse("bad_request", "Invalid request: rowId must be positive", k400BadRequest);
         }
 
-        // TODO: soft delete logic — выполнить UPDATE is_deleted/deleted_at
-        // для baseTable (+ каскад дочерних таблиц при необходимости).
+        auto dbClient = drogon::app().getDbClient("default");
+        const std::string sql = "UPDATE public." + quoteIdent(baseTable) +
+            " SET is_deleted = true, deleted_at = now() WHERE id = $1";
+        auto result = co_await dbClient->execSqlCoro(sql, parsed.rowId);
+
+        if (result.affectedRows() == 0)
+        {
+            Logger::instance().error("SoftDeleteController: row not found " + baseTable + " id=" + std::to_string(parsed.rowId));
+            co_return makeErrorResponse("not_found", "Row not found", k404NotFound);
+        }
 
         Logger::instance().info("SoftDeleteController: soft deleted " + baseTable + " id=" + std::to_string(parsed.rowId));
         co_return makeSuccessResponse(parsed.rowId);
@@ -199,6 +212,11 @@ drogon::Task<drogon::HttpResponsePtr> SoftDeleteController::restore(drogon::Http
             Logger::instance().error("SoftDeleteController: table is not supported: " + parsed.table);
             co_return makeErrorResponse("bad_request", "Table is not supported", k400BadRequest);
         }
+        if (kSoftDeleteTables.find(baseTable) == kSoftDeleteTables.end())
+        {
+            Logger::instance().error("SoftDeleteController: table does not support soft delete: " + baseTable);
+            co_return makeErrorResponse("bad_request", "Table does not support soft delete", k400BadRequest);
+        }
         if (!isSafeIdentifier(baseTable))
         {
             Logger::instance().error("SoftDeleteController: unsafe table name: " + baseTable);
@@ -209,8 +227,16 @@ drogon::Task<drogon::HttpResponsePtr> SoftDeleteController::restore(drogon::Http
             co_return makeErrorResponse("bad_request", "Invalid request: rowId must be positive", k400BadRequest);
         }
 
-        // TODO: restore logic — снять is_deleted/deleted_at
-        // для baseTable (+ восстановить дочерние таблицы при необходимости).
+        auto dbClient = drogon::app().getDbClient("default");
+        const std::string sql = "UPDATE public." + quoteIdent(baseTable) +
+            " SET is_deleted = false, deleted_at = NULL WHERE id = $1";
+        auto result = co_await dbClient->execSqlCoro(sql, parsed.rowId);
+
+        if (result.affectedRows() == 0)
+        {
+            Logger::instance().error("SoftDeleteController: row not found " + baseTable + " id=" + std::to_string(parsed.rowId));
+            co_return makeErrorResponse("not_found", "Row not found", k404NotFound);
+        }
 
         Logger::instance().info("SoftDeleteController: restored " + baseTable + " id=" + std::to_string(parsed.rowId));
         co_return makeSuccessResponse(parsed.rowId);
