@@ -1,3 +1,4 @@
+#include "Lan/RowDelete/HardDeleteTypes.h"
 #include "Lan/RowDelete/SoftDeletePurger.h"
 #include "Lan/allTableList.h"
 
@@ -81,9 +82,23 @@ drogon::Task<int> SoftDeletePurger::runOnce()
 
         auto rows = co_await dbClient->execSqlCoro(sql, cfg_.retentionDays, cfg_.batchSize);
 
-        // TODO: для каждого кандидата (row) вызвать hard delete
-        // через deleteService_->deleteRow(...) и инкрементировать purged.
-        (void)rows;
+        for (const auto &row : rows)
+        {
+            const int64_t rowId = row["id"].as<int64_t>();
+            HardDeleteRequest req;
+            req.table = cfg_.table;
+            req.rowId = rowId;
+            try
+            {
+                co_await deleteService_->execute(req);
+                ++purged;
+            }
+            catch (const std::exception &e)
+            {
+                Logger::instance().error("SoftDeletePurger: hard delete failed for " + baseTable +
+                                       " id=" + std::to_string(rowId) + ": " + std::string(e.what()));
+            }
+        }
     }
     catch (const std::exception &e)
     {

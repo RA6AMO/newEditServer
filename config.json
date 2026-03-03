@@ -71,6 +71,13 @@
             "batch_size": 50,
             "use_advisory_lock": true,
             "advisory_lock_key": 739002
+          },
+          {
+            "table": "tech_process_versions",
+            "retention_days": 30,
+            "batch_size": 100,
+            "use_advisory_lock": true,
+            "advisory_lock_key": 739006
           }
         ]
       }

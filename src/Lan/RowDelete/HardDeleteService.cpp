@@ -1,11 +1,13 @@
 #include "Lan/RowDelete/HardDeleteService.h"
+#include "Lan/RowDelete/HardDeleteExecutor.h"
+#include "Lan/allTableList.h"
 
 #include <drogon/drogon.h>
 
 #include "Loger/Logger.h"
 
 HardDeleteService::HardDeleteService()
-    : registry_(createDefaultHardDeletePlannerRegistry())
+    : executorRegistry_(createDefaultHardDeleteExecutorRegistry())
 {
 }
 
@@ -22,10 +24,15 @@ drogon::Task<HardDeleteResult> HardDeleteService::execute(const HardDeleteReques
         throw HardDeleteError("bad_request", "Invalid request: rowId must be positive", drogon::k400BadRequest);
     }
 
-    // TODO: реализовать hard delete через planner —
-    // получить plan из registry_, выполнить DB-операции в транзакции,
-    // удалить объекты из MinIO.
+    const std::string baseTable = resolveBaseTable(request.table);
+    auto executor = executorRegistry_->getExecutor(baseTable);
 
+    if (executor)
+    {
+        co_return co_await executor->execute(request);
+    }
+
+    // TODO: planner для остальных таблиц или явная ошибка "table not supported"
     HardDeleteResult result;
     result.rowId = request.rowId;
     co_return result;

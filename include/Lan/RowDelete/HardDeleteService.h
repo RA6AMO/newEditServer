@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Lan/RowDelete/HardDeletePlanner.h"
+#include "Lan/RowDelete/HardDeleteExecutor.h"
 #include "Lan/RowDelete/HardDeleteTypes.h"
 
 #include <drogon/utils/coroutine.h>
@@ -42,5 +42,5 @@ public:
     drogon::Task<HardDeleteResult> execute(const HardDeleteRequest &request);
 
 private:
-    std::shared_ptr<HardDeletePlannerRegistry> registry_;
+    std::shared_ptr<HardDeleteExecutorRegistry> executorRegistry_;
 };

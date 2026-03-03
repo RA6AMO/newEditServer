@@ -7,6 +7,9 @@
 #include <algorithm>
 #include <string>
 
+#define SOFT_DELETE_PURGER_DEFAULT_INTERVAL_MINUTES 60
+#define SECONDS_PER_MINUTE 60
+
 namespace
 {
 int clampPositiveInt(int value, int fallback)
@@ -68,7 +71,7 @@ void SoftDeletePurgerPlugin::initAndStart(const Json::Value &config)
         purgers_.push_back(std::make_shared<SoftDeletePurger>(cfg, deleteService_));
     }
 
-    int intervalMinutes = 60;
+    int intervalMinutes = SOFT_DELETE_PURGER_DEFAULT_INTERVAL_MINUTES;
     if (config.isMember("interval_minutes") && config["interval_minutes"].isInt())
     {
         intervalMinutes = clampPositiveInt(config["interval_minutes"].asInt(), intervalMinutes);
@@ -76,7 +79,7 @@ void SoftDeletePurgerPlugin::initAndStart(const Json::Value &config)
 
     if (intervalMinutes > 0 && !purgers_.empty())
     {
-        const double intervalSeconds = static_cast<double>(intervalMinutes) * 60.0;
+        const double intervalSeconds = static_cast<double>(intervalMinutes) * SECONDS_PER_MINUTE;
         timerId_ = drogon::app().getLoop()->runEvery(
             intervalSeconds,
             drogon::async_func([this]() -> drogon::Task<void> {
