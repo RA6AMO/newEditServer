@@ -11,7 +11,7 @@
 struct SoftDeletePurgerConfig
 {
     std::string table = "milling_tool_catalog";
-    int retentionDays = 30;
+    int64_t retentionSeconds = 30 * 86400; // 30 days default
     int batchSize = 100;
     bool useAdvisoryLock = true;
     int64_t advisoryLockKey = 739001;

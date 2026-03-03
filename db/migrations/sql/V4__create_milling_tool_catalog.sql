@@ -135,9 +135,17 @@ END;
 $$;
 
 DROP TRIGGER IF EXISTS trg_sync_milling_tool_catalog_to_registry ON public.milling_tool_catalog;
+DROP TRIGGER IF EXISTS trg_sync_milling_tool_catalog_to_registry_insert ON public.milling_tool_catalog;
+DROP TRIGGER IF EXISTS trg_sync_milling_tool_catalog_to_registry_delete ON public.milling_tool_catalog;
 
-CREATE TRIGGER trg_sync_milling_tool_catalog_to_registry
-BEFORE INSERT OR DELETE ON public.milling_tool_catalog
+-- Триггеры: BEFORE INSERT и AFTER DELETE (два триггера для обхода FK при удалении из registry).
+CREATE TRIGGER trg_sync_milling_tool_catalog_to_registry_insert
+BEFORE INSERT ON public.milling_tool_catalog
+FOR EACH ROW
+EXECUTE FUNCTION public.sync_milling_tool_catalog_to_registry();
+
+CREATE TRIGGER trg_sync_milling_tool_catalog_to_registry_delete
+AFTER DELETE ON public.milling_tool_catalog
 FOR EACH ROW
 EXECUTE FUNCTION public.sync_milling_tool_catalog_to_registry();
 

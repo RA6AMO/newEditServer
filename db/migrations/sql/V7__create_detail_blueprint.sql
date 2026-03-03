@@ -81,7 +81,7 @@ CREATE INDEX IF NOT EXISTS idx_blueprint_details_soft_delete
 -- Что делает:
 -- - BEFORE INSERT: гарантирует наличие записи в global_object_registry для
 --   object_type='blueprint_detail' и записывает полученный global_id в NEW.global_id.
--- - BEFORE DELETE: удаляет запись из global_object_registry для удаляемой blueprint-записи.
+-- - AFTER DELETE: удаляет запись из global_object_registry для удаляемой blueprint-записи.
 CREATE OR REPLACE FUNCTION public.sync_blueprint_details_to_registry()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -117,9 +117,16 @@ END;
 $$;
 
 DROP TRIGGER IF EXISTS trg_sync_blueprint_details_to_registry ON public.blueprint_details;
+DROP TRIGGER IF EXISTS trg_sync_blueprint_details_to_registry_insert ON public.blueprint_details;
+DROP TRIGGER IF EXISTS trg_sync_blueprint_details_to_registry_delete ON public.blueprint_details;
 
-CREATE TRIGGER trg_sync_blueprint_details_to_registry
-BEFORE INSERT OR DELETE ON public.blueprint_details
+CREATE TRIGGER trg_sync_blueprint_details_to_registry_insert
+BEFORE INSERT ON public.blueprint_details
+FOR EACH ROW
+EXECUTE FUNCTION public.sync_blueprint_details_to_registry();
+
+CREATE TRIGGER trg_sync_blueprint_details_to_registry_delete
+AFTER DELETE ON public.blueprint_details
 FOR EACH ROW
 EXECUTE FUNCTION public.sync_blueprint_details_to_registry();
 

@@ -56,25 +56,46 @@
     {
       "name": "SoftDeletePurgerPlugin",
       "config": {
-        "interval_minutes": 60,
+        "interval_hours": 0,
+        "interval_minutes": 0,
+        "interval_seconds": 30,
         "purgers": [
           {
             "table": "milling_tool_catalog",
-            "retention_days": 30,
+            "retention_days": 0,
+            "retention_hours": 0,
+            "retention_minutes": 0,
+            "retention_seconds": 3,
             "batch_size": 100,
             "use_advisory_lock": true,
             "advisory_lock_key": 739001
           },
           {
             "table": "details_catalog",
-            "retention_days": 30,
+            "retention_days": 0,
+            "retention_hours": 0,
+            "retention_minutes": 0,
+            "retention_seconds": 30,
             "batch_size": 50,
             "use_advisory_lock": true,
             "advisory_lock_key": 739002
           },
           {
+            "table": "tech_process_catalog",
+            "retention_days": 0,
+            "retention_hours": 0,
+            "retention_minutes": 0,
+            "retention_seconds": 30,
+            "batch_size": 100,
+            "use_advisory_lock": true,
+            "advisory_lock_key": 739003
+          },
+          {
             "table": "tech_process_versions",
-            "retention_days": 30,
+            "retention_days": 0,
+            "retention_hours": 0,
+            "retention_minutes": 0,
+            "retention_seconds": 30,
             "batch_size": 100,
             "use_advisory_lock": true,
             "advisory_lock_key": 739006

@@ -76,11 +76,11 @@ drogon::Task<int> SoftDeletePurger::runOnce()
             "SELECT id FROM public." + quoteIdent(baseTable) +
             " WHERE is_deleted = TRUE"
             " AND deleted_at IS NOT NULL"
-            " AND deleted_at <= now() - ($1::int * interval '1 day')"
+            " AND deleted_at <= now() - ($1::bigint * interval '1 second')"
             " ORDER BY deleted_at ASC"
             " LIMIT $2";
 
-        auto rows = co_await dbClient->execSqlCoro(sql, cfg_.retentionDays, cfg_.batchSize);
+        auto rows = co_await dbClient->execSqlCoro(sql, cfg_.retentionSeconds, static_cast<int64_t>(cfg_.batchSize));
 
         for (const auto &row : rows)
         {

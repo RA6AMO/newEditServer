@@ -5,9 +5,13 @@
 #include "Loger/Logger.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <string>
 
-#define SOFT_DELETE_PURGER_DEFAULT_INTERVAL_MINUTES 60
+#define SOFT_DELETE_PURGER_DEFAULT_INTERVAL_SECONDS (60 * 60)
+#define RETENTION_MIN_SECONDS 30
+#define SECONDS_PER_DAY 86400
+#define SECONDS_PER_HOUR 3600
 #define SECONDS_PER_MINUTE 60
 
 namespace
@@ -21,16 +25,55 @@ int clampPositiveInt(int value, int fallback)
     return value;
 }
 
+int64_t parseRetentionSeconds(const Json::Value &config, int64_t defaultSeconds)
+{
+    const auto getInt = [&config](const char *key) -> int64_t {
+        if (config.isMember(key) && config[key].isInt())
+        {
+            return std::max(static_cast<int64_t>(0), config[key].asInt64());
+        }
+        return 0;
+    };
+    bool anySet = config.isMember("retention_days") || config.isMember("retention_hours") ||
+                 config.isMember("retention_minutes") || config.isMember("retention_seconds");
+    if (!anySet)
+    {
+        return defaultSeconds;
+    }
+    int64_t total = getInt("retention_days") * SECONDS_PER_DAY + getInt("retention_hours") * SECONDS_PER_HOUR +
+                    getInt("retention_minutes") * SECONDS_PER_MINUTE + getInt("retention_seconds");
+    if (total < RETENTION_MIN_SECONDS)
+    {
+        total = RETENTION_MIN_SECONDS;
+    }
+    return total;
+}
+
+int parseIntervalSeconds(const Json::Value &config, int defaultSeconds)
+{
+    const auto getInt = [&config](const char *key) -> int {
+        if (config.isMember(key) && config[key].isInt())
+        {
+            return std::max(0, config[key].asInt());
+        }
+        return 0;
+    };
+    int total = getInt("interval_hours") * SECONDS_PER_HOUR + getInt("interval_minutes") * SECONDS_PER_MINUTE +
+               getInt("interval_seconds");
+    if (total <= 0)
+    {
+        return defaultSeconds;
+    }
+    return total;
+}
+
 void applyPurgerConfig(const Json::Value &config, SoftDeletePurgerConfig &cfg)
 {
     if (config.isMember("table") && config["table"].isString())
     {
         cfg.table = config["table"].asString();
     }
-    if (config.isMember("retention_days") && config["retention_days"].isInt())
-    {
-        cfg.retentionDays = clampPositiveInt(config["retention_days"].asInt(), cfg.retentionDays);
-    }
+    cfg.retentionSeconds = parseRetentionSeconds(config, cfg.retentionSeconds);
     if (config.isMember("batch_size") && config["batch_size"].isInt())
     {
         cfg.batchSize = clampPositiveInt(config["batch_size"].asInt(), cfg.batchSize);
@@ -71,17 +114,13 @@ void SoftDeletePurgerPlugin::initAndStart(const Json::Value &config)
         purgers_.push_back(std::make_shared<SoftDeletePurger>(cfg, deleteService_));
     }
 
-    int intervalMinutes = SOFT_DELETE_PURGER_DEFAULT_INTERVAL_MINUTES;
-    if (config.isMember("interval_minutes") && config["interval_minutes"].isInt())
-    {
-        intervalMinutes = clampPositiveInt(config["interval_minutes"].asInt(), intervalMinutes);
-    }
+    const int intervalSeconds = parseIntervalSeconds(config, SOFT_DELETE_PURGER_DEFAULT_INTERVAL_SECONDS);
 
-    if (intervalMinutes > 0 && !purgers_.empty())
+    if (intervalSeconds > 0 && !purgers_.empty())
     {
-        const double intervalSeconds = static_cast<double>(intervalMinutes) * SECONDS_PER_MINUTE;
+        const double intervalSecondsD = static_cast<double>(intervalSeconds);
         timerId_ = drogon::app().getLoop()->runEvery(
-            intervalSeconds,
+            intervalSecondsD,
             drogon::async_func([this]() -> drogon::Task<void> {
                 if (purgers_.empty())
                 {

@@ -79,7 +79,7 @@ CREATE INDEX IF NOT EXISTS idx_details_catalog_soft_delete
 -- Что делает:
 -- - BEFORE INSERT: гарантирует наличие записи в global_object_registry для object_type='detail'
 --   и записывает полученный global_id обратно в NEW.global_id.
--- - BEFORE DELETE: удаляет запись из global_object_registry для удаляемой детали.
+-- - AFTER DELETE: удаляет запись из global_object_registry для удаляемой детали.
 -- Зачем нужен:
 -- - Поддерживает согласованность между локальной таблицей деталей и глобальным реестром объектов.
 CREATE OR REPLACE FUNCTION public.sync_details_catalog_to_registry()
@@ -117,13 +117,16 @@ END;
 $$;
 
 DROP TRIGGER IF EXISTS trg_sync_details_catalog_to_registry ON public.details_catalog;
+DROP TRIGGER IF EXISTS trg_sync_details_catalog_to_registry_insert ON public.details_catalog;
+DROP TRIGGER IF EXISTS trg_sync_details_catalog_to_registry_delete ON public.details_catalog;
 
--- Trigger: trg_sync_details_catalog_to_registry
--- Точка срабатывания: BEFORE INSERT OR DELETE ON public.details_catalog
--- Назначение:
--- - На INSERT вызывает sync_details_catalog_to_registry и создает/связывает global_id.
--- - На DELETE очищает соответствующую запись в global_object_registry.
-CREATE TRIGGER trg_sync_details_catalog_to_registry
-BEFORE INSERT OR DELETE ON public.details_catalog
+-- Триггеры: BEFORE INSERT и AFTER DELETE (два триггера для обхода FK при удалении из registry).
+CREATE TRIGGER trg_sync_details_catalog_to_registry_insert
+BEFORE INSERT ON public.details_catalog
+FOR EACH ROW
+EXECUTE FUNCTION public.sync_details_catalog_to_registry();
+
+CREATE TRIGGER trg_sync_details_catalog_to_registry_delete
+AFTER DELETE ON public.details_catalog
 FOR EACH ROW
 EXECUTE FUNCTION public.sync_details_catalog_to_registry();

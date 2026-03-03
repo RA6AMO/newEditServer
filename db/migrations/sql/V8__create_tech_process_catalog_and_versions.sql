@@ -61,7 +61,7 @@ CREATE INDEX IF NOT EXISTS idx_tech_process_catalog_soft_delete
 -- Что делает:
 -- - BEFORE INSERT: гарантирует наличие записи в global_object_registry для
 --   object_type='tech_process' и записывает полученный global_id в NEW.global_id.
--- - BEFORE DELETE: удаляет запись из global_object_registry для удаляемого техпроцесса.
+-- - AFTER DELETE: удаляет запись из global_object_registry для удаляемого техпроцесса.
 -- Зачем нужен:
 -- - Поддерживает согласованность между карточкой техпроцесса и глобальным реестром объектов.
 CREATE OR REPLACE FUNCTION public.sync_tech_process_catalog_to_registry()
@@ -99,14 +99,17 @@ END;
 $$;
 
 DROP TRIGGER IF EXISTS trg_sync_tech_process_catalog_to_registry ON public.tech_process_catalog;
+DROP TRIGGER IF EXISTS trg_sync_tech_process_catalog_to_registry_insert ON public.tech_process_catalog;
+DROP TRIGGER IF EXISTS trg_sync_tech_process_catalog_to_registry_delete ON public.tech_process_catalog;
 
--- Trigger: trg_sync_tech_process_catalog_to_registry
--- Точка срабатывания: BEFORE INSERT OR DELETE ON public.tech_process_catalog
--- Назначение:
--- - На INSERT синхронизирует/создает global_id в global_object_registry.
--- - На DELETE удаляет соответствующую запись из global_object_registry.
-CREATE TRIGGER trg_sync_tech_process_catalog_to_registry
-BEFORE INSERT OR DELETE ON public.tech_process_catalog
+-- Триггеры: BEFORE INSERT и AFTER DELETE (два триггера для обхода FK при удалении из registry).
+CREATE TRIGGER trg_sync_tech_process_catalog_to_registry_insert
+BEFORE INSERT ON public.tech_process_catalog
+FOR EACH ROW
+EXECUTE FUNCTION public.sync_tech_process_catalog_to_registry();
+
+CREATE TRIGGER trg_sync_tech_process_catalog_to_registry_delete
+AFTER DELETE ON public.tech_process_catalog
 FOR EACH ROW
 EXECUTE FUNCTION public.sync_tech_process_catalog_to_registry();
 
@@ -311,7 +314,7 @@ CREATE INDEX IF NOT EXISTS idx_tech_process_versions_soft_delete
 -- Что делает:
 -- - BEFORE INSERT: гарантирует наличие записи в global_object_registry для
 --   object_type='tech_process_version' и object_id=NEW.id.
--- - BEFORE DELETE: удаляет запись из global_object_registry для удаляемой версии.
+-- - AFTER DELETE: удаляет запись из global_object_registry для удаляемой версии.
 -- Зачем нужен:
 -- - Поддерживает global_id-резолвинг для TableDataService/GlobalIdService.
 CREATE OR REPLACE FUNCTION public.sync_tech_process_versions_to_registry()
@@ -343,14 +346,17 @@ END;
 $$;
 
 DROP TRIGGER IF EXISTS trg_sync_tech_process_versions_to_registry ON public.tech_process_versions;
+DROP TRIGGER IF EXISTS trg_sync_tech_process_versions_to_registry_insert ON public.tech_process_versions;
+DROP TRIGGER IF EXISTS trg_sync_tech_process_versions_to_registry_delete ON public.tech_process_versions;
 
--- Trigger: trg_sync_tech_process_versions_to_registry
--- Точка срабатывания: BEFORE INSERT OR DELETE ON public.tech_process_versions
--- Назначение:
--- - На INSERT синхронизирует запись версии в global_object_registry.
--- - На DELETE удаляет соответствующую запись из global_object_registry.
-CREATE TRIGGER trg_sync_tech_process_versions_to_registry
-BEFORE INSERT OR DELETE ON public.tech_process_versions
+-- Триггеры: BEFORE INSERT и AFTER DELETE.
+CREATE TRIGGER trg_sync_tech_process_versions_to_registry_insert
+BEFORE INSERT ON public.tech_process_versions
+FOR EACH ROW
+EXECUTE FUNCTION public.sync_tech_process_versions_to_registry();
+
+CREATE TRIGGER trg_sync_tech_process_versions_to_registry_delete
+AFTER DELETE ON public.tech_process_versions
 FOR EACH ROW
 EXECUTE FUNCTION public.sync_tech_process_versions_to_registry();
 
