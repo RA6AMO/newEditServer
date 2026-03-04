@@ -136,6 +136,22 @@ ChangeVersionTechProcessFilesController::changeVersion(drogon::HttpRequestPtr re
         }
         const int64_t versionId = *versionIdOpt;
 
+        std::string intent = "edit";
+        if (payload.isMember("intent") && payload["intent"].isString())
+        {
+            const std::string raw = payload["intent"].asString();
+            if (raw == "download")
+                intent = "download";
+            else if (raw == "edit" || raw.empty())
+                intent = "edit";
+            else
+            {
+                Logger::instance().error("ChangeVersionTechProcessFilesController: invalid intent: " + raw);
+                co_return makeJsonResponse(makeErrorObj("bad_request", "Invalid intent: must be 'edit' or 'download'"),
+                                           k400BadRequest);
+            }
+        }
+
         auto dbClient = drogon::app().getDbClient("default");
         {
             auto binder = (*dbClient << "SELECT id FROM public.tech_process_versions WHERE id = $1");
@@ -189,6 +205,7 @@ ChangeVersionTechProcessFilesController::changeVersion(drogon::HttpRequestPtr re
         }
 
         root["data"]["files"] = std::move(files);
+        root["data"]["intent"] = intent;
         Logger::instance().info("ChangeVersionTechProcessFilesController: loaded files for version id=" +
                                 std::to_string(versionId) + ", count=" + std::to_string(fileRows.size()));
         co_return makeJsonResponse(root, k200OK);
