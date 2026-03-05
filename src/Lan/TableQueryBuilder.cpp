@@ -1,6 +1,6 @@
 #include "Lan/TableQueryBuilder.h"
-
 #include "Lan/ServiceErrors.h"
+#include "Loger/Logger.h"
 
 #include <cctype>
 #include <cmath>
@@ -42,7 +42,10 @@ enum class FilterType
 FilterType parseFilterType(const Json::Value &t)
 {
     if (!t.isInt())
+    {
+        Logger::instance().error("TableQueryBuilder: filter type must be int");
         throw BadRequestError("filter type must be int");
+    }
     const int v = t.asInt();
     if (v == 0)
         return FilterType::Integer;
@@ -54,6 +57,7 @@ FilterType parseFilterType(const Json::Value &t)
         return FilterType::String;
     if (v == 4)
         return FilterType::String;
+    Logger::instance().error("TableQueryBuilder: unsupported filter type");
     throw BadRequestError("unsupported filter type");
 }
 
@@ -83,9 +87,13 @@ std::string toSqlLiteralInteger(const Json::Value &v)
         size_t pos = 0;
         long long val = std::stoll(s, &pos, 10);
         if (pos != s.size())
+        {
+            Logger::instance().error("TableQueryBuilder: invalid integer literal");
             throw BadRequestError("invalid integer literal");
+        }
         return std::to_string(val);
     }
+    Logger::instance().error("TableQueryBuilder: invalid integer literal");
     throw BadRequestError("invalid integer literal");
 }
 
@@ -105,6 +113,7 @@ std::string toSqlLiteralBoolean(const Json::Value &v)
         if (s == "false" || s == "0" || s == "no" || s == "off")
             return "FALSE";
     }
+    Logger::instance().error("TableQueryBuilder: invalid boolean literal");
     throw BadRequestError("invalid boolean literal");
 }
 
@@ -121,15 +130,22 @@ std::string toSqlLiteralDouble(const Json::Value &v)
         size_t pos = 0;
         d = std::stod(s, &pos);
         if (pos != s.size())
+        {
+            Logger::instance().error("TableQueryBuilder: invalid double literal");
             throw BadRequestError("invalid double literal");
+        }
     }
     else
     {
+        Logger::instance().error("TableQueryBuilder: invalid double literal");
         throw BadRequestError("invalid double literal");
     }
 
     if (!std::isfinite(d))
+    {
+        Logger::instance().error("TableQueryBuilder: invalid double literal");
         throw BadRequestError("invalid double literal");
+    }
 
     std::ostringstream oss;
     oss.imbue(std::locale::classic());
@@ -142,7 +158,10 @@ std::string toSqlLiteralDouble(const Json::Value &v)
 std::string toSqlLiteralString(const Json::Value &v)
 {
     if (!v.isString())
+    {
+        Logger::instance().error("TableQueryBuilder: invalid string literal");
         throw BadRequestError("invalid string literal");
+    }
 
     const std::string s = v.asString();
     std::string out;
@@ -172,6 +191,7 @@ std::string toSqlLiteralByType(FilterType type, const Json::Value &v)
     case FilterType::String:
         return toSqlLiteralString(v);
     }
+    Logger::instance().error("TableQueryBuilder: unsupported filter type");
     throw BadRequestError("unsupported filter type");
 }
 } // namespace
@@ -189,16 +209,28 @@ std::string TableQueryBuilder::buildWhere(const Json::Value &filters,
     {
         const Json::Value &f = filters[i];
         if (!f.isObject())
+        {
+            Logger::instance().error("TableQueryBuilder: each filter must be object");
             throw BadRequestError("each filter must be object");
+        }
 
         if (!f.isMember("dbName") || !f["dbName"].isString())
+        {
+            Logger::instance().error("TableQueryBuilder: filter dbName missing");
             throw BadRequestError("filter dbName missing");
+        }
         const std::string dbName = f["dbName"].asString();
         if (allowedColumns.find(dbName) == allowedColumns.end())
+        {
+            Logger::instance().error("TableQueryBuilder: dbName not allowed; dbName=" + dbName);
             throw BadRequestError("dbName not allowed");
+        }
 
         if (!f.isMember("op") || !f["op"].isString())
+        {
+            Logger::instance().error("TableQueryBuilder: filter op missing");
             throw BadRequestError("filter op missing");
+        }
         const std::string op = f["op"].asString();
 
         // nullMode optional: any / not_null / null
@@ -206,7 +238,10 @@ std::string TableQueryBuilder::buildWhere(const Json::Value &filters,
         if (f.isMember("nullMode"))
         {
             if (!f["nullMode"].isString())
+            {
+                Logger::instance().error("TableQueryBuilder: invalid nullMode");
                 throw BadRequestError("invalid nullMode");
+            }
             nullMode = f["nullMode"].asString();
         }
 
@@ -224,18 +259,25 @@ std::string TableQueryBuilder::buildWhere(const Json::Value &filters,
         }
         if (nullMode != "any")
         {
+            Logger::instance().error("TableQueryBuilder: unsupported nullMode; nullMode=" + nullMode);
             throw BadRequestError("unsupported nullMode");
         }
 
         // type обязателен для any-режима, чтобы мы знали, как безопасно сериализовать literal
         if (!f.isMember("type"))
+        {
+            Logger::instance().error("TableQueryBuilder: filter type missing");
             throw BadRequestError("filter type missing");
+        }
         const FilterType type = parseFilterType(f["type"]);
 
         if (op == "equals")
         {
             if (!f.isMember("v1"))
+            {
+                Logger::instance().error("TableQueryBuilder: equals requires v1");
                 throw BadRequestError("equals requires v1");
+            }
             const std::string lit = toSqlLiteralByType(type, f["v1"]);
             clauses.push_back(colSql + " = " + lit);
             continue;
@@ -245,7 +287,10 @@ std::string TableQueryBuilder::buildWhere(const Json::Value &filters,
             const bool hasV1 = f.isMember("v1");
             const bool hasV2 = f.isMember("v2");
             if (!hasV1 && !hasV2)
+            {
+                Logger::instance().error("TableQueryBuilder: range requires v1 and/or v2");
                 throw BadRequestError("range requires v1 and/or v2");
+            }
 
             if (hasV1)
             {
@@ -262,7 +307,10 @@ std::string TableQueryBuilder::buildWhere(const Json::Value &filters,
         if (op == "contains")
         {
             if (!f.isMember("v1") || !f["v1"].isString())
+            {
+                Logger::instance().error("TableQueryBuilder: contains requires v1 string");
                 throw BadRequestError("contains requires v1 string");
+            }
             const std::string raw = f["v1"].asString();
             const std::string lit = toSqlLiteralString(Json::Value("%" + raw + "%"));
             clauses.push_back(colSql + " ILIKE " + lit);
@@ -271,7 +319,10 @@ std::string TableQueryBuilder::buildWhere(const Json::Value &filters,
         if (op == "in")
         {
             if (!f.isMember("v1") || !f["v1"].isArray())
+            {
+                Logger::instance().error("TableQueryBuilder: in requires v1 array");
                 throw BadRequestError("in requires v1 array");
+            }
 
             const Json::Value &arr = f["v1"];
             if (arr.empty())
@@ -285,7 +336,10 @@ std::string TableQueryBuilder::buildWhere(const Json::Value &filters,
             for (Json::ArrayIndex j = 0; j < arr.size(); ++j)
             {
                 if (!arr[j].isString())
+                {
+                    Logger::instance().error("TableQueryBuilder: in v1 must contain only strings");
                     throw BadRequestError("in v1 must contain only strings");
+                }
                 const std::string trimmed = trimAscii(arr[j].asString());
                 if (trimmed.empty())
                     continue;
@@ -315,6 +369,7 @@ std::string TableQueryBuilder::buildWhere(const Json::Value &filters,
             continue;
         }
 
+        Logger::instance().error("TableQueryBuilder: unsupported op; op=" + op);
         throw BadRequestError("unsupported op");
     }
 

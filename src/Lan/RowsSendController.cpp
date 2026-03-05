@@ -7,6 +7,26 @@
 #include <drogon/orm/Exception.h>
 #include <json/json.h>
 
+#ifdef LOG_TRACE
+#undef LOG_TRACE
+#endif
+#ifdef LOG_DEBUG
+#undef LOG_DEBUG
+#endif
+#ifdef LOG_INFO
+#undef LOG_INFO
+#endif
+#ifdef LOG_WARNING
+#undef LOG_WARNING
+#endif
+#ifdef LOG_ERROR
+#undef LOG_ERROR
+#endif
+#ifdef LOG_CRITICAL
+#undef LOG_CRITICAL
+#endif
+#include "Loger/Logger.h"
+
 #include <cctype>
 #include <string>
 #include <unordered_set>
@@ -172,6 +192,7 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
     const std::string token = req->getHeader("token");
     if (token.empty())
     {
+        Logger::instance().warning("getTableData: auth failed; missing token header");
         co_return makeJsonResponse(makeErrorObj("unauthorized", "missing token header"), k401Unauthorized);
     }
 
@@ -182,6 +203,7 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
     {
         const auto httpCode = TokenValidator::toHttpCode(status);
         const std::string msg = TokenValidator::toError(status);
+        Logger::instance().warning("getTableData: auth failed; " + msg);
         const std::string code = (httpCode == k401Unauthorized) ? "unauthorized" : "internal";
         co_return makeJsonResponse(makeErrorObj(code, msg), httpCode);
     }
@@ -191,16 +213,19 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
     const std::string nodeIdStr = req->getParameter("nodeId");
     if (nodeIdStr.empty())
     {
+        Logger::instance().error("getTableData: missing nodeId query parameter");
         co_return badRequest("missing nodeId query parameter");
     }
 
     int64_t nodeId = 0;
     if (!parseInt64Strict(nodeIdStr, nodeId))
     {
+        Logger::instance().error("getTableData: invalid nodeId query parameter; nodeIdStr=" + nodeIdStr);
         co_return badRequest("invalid nodeId query parameter");
     }
     if (nodeId <= 0)
     {
+        Logger::instance().error("getTableData: invalid nodeId (<=0); nodeId=" + std::to_string(nodeId));
         Json::Value details;
         details["expected_range"] = formatTableIdRange();
         co_return badRequest("invalid nodeId", details);
@@ -216,6 +241,7 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
     {
         if (!parseIntStrict(offsetStr, offset))
         {
+            Logger::instance().error("getTableData: invalid offset query parameter; offsetStr=" + offsetStr);
             co_return badRequest("invalid offset query parameter");
         }
         if (offset < 0)
@@ -227,6 +253,7 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
     {
         if (!parseIntStrict(limitStr, limit))
         {
+            Logger::instance().error("getTableData: invalid limit query parameter; limitStr=" + limitStr);
             co_return badRequest("invalid limit query parameter");
         }
         if (limit < 0)
@@ -241,6 +268,7 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
     }
     if (!isDbIdentifierSafe(sortBy))
     {
+        Logger::instance().error("getTableData: invalid sortBy query parameter; sortBy=" + sortBy);
         Json::Value details;
         details["sortBy"] = sortBy;
         co_return badRequest("invalid sortBy query parameter", details);
@@ -254,6 +282,7 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
     sortDir = toLowerAscii(sortDir);
     if (sortDir != "asc" && sortDir != "desc")
     {
+        Logger::instance().error("getTableData: invalid sortDir query parameter; sortDir=" + sortDir);
         Json::Value details;
         details["sortDir"] = sortDir;
         co_return badRequest("invalid sortDir query parameter", details);
@@ -262,6 +291,7 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
     std::string tableName;
     if (!tryGetTableNameById(static_cast<int>(nodeId), tableName))
     {
+        Logger::instance().error("getTableData: invalid nodeId (out of range); nodeId=" + std::to_string(nodeId));
         Json::Value details;
         details["expected_range"] = formatTableIdRange();
         co_return badRequest("invalid nodeId", details);
@@ -277,6 +307,8 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
         std::string decodeErr;
         if (!urlDecodeStrict(filtersStr, decoded, decodeErr))
         {
+            Logger::instance().error("getTableData: invalid filters encoding; decodeErr=" + decodeErr
+                + "; filtersStr.size()=" + std::to_string(filtersStr.size()));
             co_return badRequest("invalid filters encoding");
         }
 
@@ -287,6 +319,11 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
         std::string errs;
         if (!reader->parse(decoded.data(), decoded.data() + decoded.size(), &filters, &errs))
         {
+            const size_t snippetLen = (decoded.size() > 300) ? 300 : decoded.size();
+            Logger::instance().error("getTableData: invalid filters json; parse_error=" + errs
+                + "; filtersStr.size()=" + std::to_string(filtersStr.size())
+                + "; decoded.size()=" + std::to_string(decoded.size())
+                + "; decoded_snippet=" + decoded.substr(0, snippetLen));
             Json::Value details;
             details["parse_error"] = errs;
             co_return badRequest("invalid filters json", details);
@@ -294,6 +331,7 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
 
         if (!filters.isArray())
         {
+            Logger::instance().error("getTableData: filters is not array");
             co_return badRequest("filters must be a json array");
         }
 
@@ -302,6 +340,8 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
 
         if (filters.size() > kMaxFilters)
         {
+            Logger::instance().error("getTableData: too many filters; filtersCount="
+                + std::to_string(filters.size()) + "; maxFilters=" + std::to_string(kMaxFilters));
             Json::Value details;
             details["maxFilters"] = static_cast<Json::UInt>(kMaxFilters);
             details["filtersCount"] = static_cast<Json::UInt>(filters.size());
@@ -313,6 +353,8 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
             const Json::Value &f = filters[i];
             if (!f.isObject())
             {
+                Logger::instance().error("getTableData: filter invalid; index=" + std::to_string(i)
+                    + "; reason=each filter must be an object");
                 Json::Value details;
                 details["index"] = i;
                 co_return badRequest("each filter must be an object", details);
@@ -324,6 +366,8 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
             {
                 if (allowedKeys.find(name) == allowedKeys.end())
                 {
+                    Logger::instance().error("getTableData: filter invalid; index=" + std::to_string(i)
+                        + "; reason=unexpected field; field=" + name);
                     Json::Value details;
                     details["index"] = i;
                     details["field"] = name;
@@ -334,6 +378,8 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
             // Обязательные поля: dbName/type/op
             if (!f.isMember("dbName") || !f["dbName"].isString())
             {
+                Logger::instance().error("getTableData: filter invalid; index=" + std::to_string(i)
+                    + "; reason=missing or invalid dbName");
                 Json::Value details;
                 details["index"] = i;
                 co_return badRequest("filter missing or invalid dbName", details);
@@ -341,6 +387,8 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
             const std::string dbName = f["dbName"].asString();
             if (!isDbIdentifierSafe(dbName))
             {
+                Logger::instance().error("getTableData: filter invalid; index=" + std::to_string(i)
+                    + "; reason=invalid dbName; dbName=" + dbName);
                 Json::Value details;
                 details["index"] = i;
                 details["dbName"] = dbName;
@@ -349,6 +397,8 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
 
             if (!f.isMember("type") || !f["type"].isInt())
             {
+                Logger::instance().error("getTableData: filter invalid; index=" + std::to_string(i)
+                    + "; reason=missing or invalid type");
                 Json::Value details;
                 details["index"] = i;
                 co_return badRequest("filter missing or invalid type", details);
@@ -356,6 +406,8 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
 
             if (!f.isMember("op") || !f["op"].isString())
             {
+                Logger::instance().error("getTableData: filter invalid; index=" + std::to_string(i)
+                    + "; reason=missing or invalid op");
                 Json::Value details;
                 details["index"] = i;
                 co_return badRequest("filter missing or invalid op", details);
@@ -368,6 +420,8 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
             {
                 if (!f["nullMode"].isString())
                 {
+                    Logger::instance().error("getTableData: filter invalid; index=" + std::to_string(i)
+                        + "; reason=invalid nullMode");
                     Json::Value details;
                     details["index"] = i;
                     co_return badRequest("filter invalid nullMode", details);
@@ -375,6 +429,8 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
                 nullMode = f["nullMode"].asString();
                 if (nullMode != "any" && nullMode != "not_null" && nullMode != "null")
                 {
+                    Logger::instance().error("getTableData: filter invalid; index=" + std::to_string(i)
+                        + "; reason=unsupported nullMode; nullMode=" + nullMode);
                     Json::Value details;
                     details["index"] = i;
                     details["nullMode"] = nullMode;
@@ -394,6 +450,8 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
                 // поэтому v1 не обязателен.
                 if (nullMode == "any" && !f.isMember("v1"))
                 {
+                    Logger::instance().error("getTableData: filter invalid; index=" + std::to_string(i)
+                        + "; reason=equals filter requires v1");
                     Json::Value details;
                     details["index"] = i;
                     co_return badRequest("equals filter requires v1", details);
@@ -406,6 +464,8 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
                 // Если nullMode != any, допускаем отсутствие v1/v2 (тогда это IS NULL / IS NOT NULL).
                 if (nullMode == "any" && !hasV1 && !hasV2)
                 {
+                    Logger::instance().error("getTableData: filter invalid; index=" + std::to_string(i)
+                        + "; reason=range filter requires v1 and/or v2");
                     Json::Value details;
                     details["index"] = i;
                     co_return badRequest("range filter requires v1 and/or v2", details);
@@ -417,6 +477,8 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
                 {
                     if (!f.isMember("v1") || !f["v1"].isArray())
                     {
+                        Logger::instance().error("getTableData: filter invalid; index=" + std::to_string(i)
+                            + "; reason=in filter requires v1 array");
                         Json::Value details;
                         details["index"] = i;
                         co_return badRequest("in filter requires v1 array", details);
@@ -426,6 +488,8 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
                     {
                         if (!v1[j].isString())
                         {
+                            Logger::instance().error("getTableData: filter invalid; index=" + std::to_string(i)
+                                + "; reason=in filter v1 must contain only strings; valueIndex=" + std::to_string(j));
                             Json::Value details;
                             details["index"] = i;
                             details["valueIndex"] = j;
@@ -440,6 +504,8 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
                 {
                     if (!f.isMember("v1") || !f["v1"].isString())
                     {
+                        Logger::instance().error("getTableData: filter invalid; index=" + std::to_string(i)
+                            + "; reason=contains filter requires v1 string");
                         Json::Value details;
                         details["index"] = i;
                         co_return badRequest("contains filter requires v1 string", details);
@@ -448,6 +514,8 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
             }
             else
             {
+                Logger::instance().error("getTableData: filter invalid; index=" + std::to_string(i)
+                    + "; reason=unsupported op; op=" + op);
                 Json::Value details;
                 details["index"] = i;
                 details["op"] = op;
@@ -478,14 +546,17 @@ drogon::Task<drogon::HttpResponsePtr> RowsSendController::getTableData(drogon::H
     }
     catch (const BadRequestError &e)
     {
+        Logger::instance().error(std::string("getTableData: BadRequestError: ") + e.what());
         co_return badRequest(e.what());
     }
-    catch (const drogon::orm::DrogonDbException &)
+    catch (const drogon::orm::DrogonDbException &e)
     {
+        Logger::instance().error(std::string("getTableData: db error: ") + e.base().what());
         co_return makeJsonResponse(makeErrorObj("internal", "db error"), k500InternalServerError);
     }
-    catch (const std::exception &)
+    catch (const std::exception &e)
     {
+        Logger::instance().error(std::string("getTableData: internal error: ") + e.what());
         co_return makeJsonResponse(makeErrorObj("internal", "internal error"), k500InternalServerError);
     }
 }
