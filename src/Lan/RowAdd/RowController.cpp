@@ -1,6 +1,7 @@
 #include "Lan/RowAdd/RowController.h"
 #include "Loger/Logger.h"
 #include "Lan/RowAdd/RowWriteService.h"
+#include "Helpers/RequestJsonLogger.h"
 
 #include <drogon/drogon.h>
 #include <drogon/MultiPart.h>
@@ -82,6 +83,13 @@ drogon::Task<drogon::HttpResponsePtr> RowController::addRow(drogon::HttpRequestP
         {
             LOG_ERROR(std::string("addRow write error: code=") + e.code() + " message=" + e.what());
             co_return makeJsonResponse(makeErrorObj(e.code(), e.what(), e.details()), e.status());
+        }
+        catch (const std::exception &e)
+        {
+            // Логируем payload запроса для отладки (в т.ч. ON CONFLICT и др. ошибок БД)
+            //RequestJsonLogger().log(parsed);
+            LOG_ERROR(std::string("addRow fatal error: ") + e.what());
+            co_return makeErrorResponse("internal", "Internal error: " + std::string(e.what()), k500InternalServerError);
         }
 
     }

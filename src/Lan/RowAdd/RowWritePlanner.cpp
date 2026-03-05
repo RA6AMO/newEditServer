@@ -468,9 +468,9 @@ private:
         const std::string sql =
             "INSERT INTO " + imagesTable +
             " (" + fkCol + ", slot, big_bucket, big_object_key, big_mime_type, big_size_bytes, "
-            "small_bucket, small_object_key, small_mime_type, small_size_bytes) "
-            "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) "
-            "ON CONFLICT (" + fkCol + ", slot) DO UPDATE SET "
+            "small_bucket, small_object_key, small_mime_type, small_size_bytes, is_deleted, deleted_at) "
+            "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,false,NULL) "
+            "ON CONFLICT (" + fkCol + ", slot) WHERE is_deleted = false DO UPDATE SET "
             "big_bucket = COALESCE(EXCLUDED.big_bucket, " + imagesTable + ".big_bucket), "
             "big_object_key = COALESCE(EXCLUDED.big_object_key, " + imagesTable + ".big_object_key), "
             "big_mime_type = COALESCE(EXCLUDED.big_mime_type, " + imagesTable + ".big_mime_type), "
@@ -479,6 +479,8 @@ private:
             "small_object_key = COALESCE(EXCLUDED.small_object_key, " + imagesTable + ".small_object_key), "
             "small_mime_type = COALESCE(EXCLUDED.small_mime_type, " + imagesTable + ".small_mime_type), "
             "small_size_bytes = COALESCE(EXCLUDED.small_size_bytes, " + imagesTable + ".small_size_bytes), "
+            "is_deleted = false, "
+            "deleted_at = NULL, "
             "updated_at = now() "
             "RETURNING id";
 
