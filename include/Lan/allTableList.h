@@ -9,6 +9,13 @@
 inline const std::unordered_map<int, std::string> kTableNames = {
     {1, "milling_tool_catalog"},
     {1001, "mills_catalog"},
+    {1002, "end_mills_catalog"},
+    {1003, "ball_end_mills_catalog"},
+    {1004, "corner_radius_end_mills_catalog"},
+    {1005, "face_mills_catalog"},
+    {1006, "slot_mills_catalog"},
+    {1007, "chamfer_mills_catalog"},
+    {1008, "taper_mills_catalog"},
     {3, "details_catalog"},
     {4, "blueprint_details"},
     {5, "tech_process_catalog"},
@@ -38,6 +45,13 @@ milling_tool_catalog — родитель (реальная таблица в Б
 // Виртуальные "дети": используют таблицу parent, но скрывают указанные колонки.
 inline const std::unordered_map<std::string, ChildTableSpec> kChildTables = {
      {"mills_catalog", {"milling_tool_catalog", {/*"taper_angle_deg"*/}}},
+     {"end_mills_catalog", {"milling_tool_catalog", {}}},
+     {"ball_end_mills_catalog", {"milling_tool_catalog", {}}},
+     {"corner_radius_end_mills_catalog", {"milling_tool_catalog", {}}},
+     {"face_mills_catalog", {"milling_tool_catalog", {}}},
+     {"slot_mills_catalog", {"milling_tool_catalog", {}}},
+     {"chamfer_mills_catalog", {"milling_tool_catalog", {}}},
+     {"taper_mills_catalog", {"milling_tool_catalog", {}}},
 };
 
 inline const std::unordered_map<std::string, std::string> kTableMinioBySlot = {

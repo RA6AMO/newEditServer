@@ -5,16 +5,29 @@ CREATE TABLE IF NOT EXISTS public.milling_tool_catalog (
     global_id BIGINT NOT NULL,
     -- name: человекочитаемое наименование инструмента (например: "Фреза концевая сферическая D12 R6")
     name TEXT NULL,
-    -- cutting_materials: материалы, которые режет инструмент (например: "сталь, алюминий, титан")
+    -- cutting_materials: канонический список обрабатываемых материалов через запятую
+    -- (например: "carbon_steel,stainless_steel,aluminum")
     cutting_materials TEXT NULL,
 
-      -- reference ids: ссылки на локальные справочники (FOREIGN KEY можно добавить позже)
-    -- child_type_id: идентификатор дочерней "логической" таблицы
+    -- reference ids: ссылки на локальные справочники (FOREIGN KEY можно добавить позже)
+    -- child_type_id: идентификатор дочернего узла/подтипа, используемого сервером и фронтом
+    -- Должен быть согласован по смыслу с cutter_type.
     child_type_id BIGINT NULL,
+    -- cutter_type: базовый тип фрезы как доменный текстовый код
+    -- (например: end_mill, ball_end_mill, corner_radius_end_mill, face_mill, slot_mill, chamfer_mill, taper_mill)
+    cutter_type TEXT NOT NULL,
+    -- tool_construction: конструкция фрезы
+    -- (например: solid, indexable)
+    tool_construction TEXT NOT NULL,
     -- brand_id: производитель/бренд
     brand_id BIGINT NULL,
-    -- shank_type_id: тип хвостовика (цилиндр/Weldon/конус и т.п.)
+    -- shank_type_id: тип хвостовика для инструмента с хвостовиком
+    -- (например: цилиндрический, Weldon, конус и т.п.)
     shank_type_id BIGINT NULL,
+    -- mounting_type: общий способ крепления/посадки инструмента
+    -- Используется как более широкая классификация, чем shank_type_id.
+    -- (например: shank, arbor, shell_mill_arbor, modular)
+    mounting_type TEXT NULL,
 
     -- coolant_through: признак подачи СОЖ через инструмент (true/false)
     coolant_through BOOLEAN NULL,
@@ -31,10 +44,11 @@ CREATE TABLE IF NOT EXISTS public.milling_tool_catalog (
     corner_radius_mm NUMERIC(10, 3) NULL DEFAULT 0,
     -- taper_angle_deg: угол конусности, градусы (для конических фрез)
     taper_angle_deg NUMERIC(10, 3) NULL,
-    -- пластины
-    inserts_milling TEXT NULL,
-    -- flutes_count: количество зубьев/канавок (Z)
-    flutes_count INTEGER NULL,
+    -- teeth_count: общее количество режущих зубьев/позиций (Z)
+    -- Используется и для монолитных, и для сборных фрез.
+    teeth_count INTEGER NULL,
+    -- max_ramp_angle_deg: максимально допустимый угол наклонного врезания в материал, градусы
+    max_ramp_angle_deg NUMERIC(10, 3) NULL,
 
     -- qty_on_stock: количество на складе (остаток), шт.
     qty_on_stock INTEGER NULL,
@@ -49,11 +63,16 @@ CREATE TABLE IF NOT EXISTS public.milling_tool_catalog (
     -- NULL = изображения нет
     image_exists BIGINT NULL,
 
+    -- tool_material: материал инструмента/корпуса в свободной текстовой форме
+    -- (например: carbide, hss, steel_body)
     tool_material TEXT NULL,
 
+    -- rotation_direction: направление вращения/резания
+    -- (например: right, left, neutral)
     rotation_direction TEXT NULL,
 
-    helix_angle_deg BIGINT NULL,
+    -- helix_angle_deg: угол спирали, градусы
+    helix_angle_deg NUMERIC(10, 3) NULL,
 
     -- is_deleted: признак soft delete (true = скрыта)
     is_deleted BOOLEAN NOT NULL DEFAULT false,

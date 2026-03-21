@@ -1,14 +1,15 @@
--- Seed: 200 записей в milling_tool_catalog (100 с child_type_id=0, 100 с child_type_id=1001).
+-- Seed: 200 записей в milling_tool_catalog
+-- (100 общих записей без child_type_id и 100 записей с child_type_id=1001).
 -- Запускать после миграций V3 и V4. global_id не указываем — триггер заполнит из global_object_registry.
 -- Без изображений (image_exists = NULL).
 
--- Материалы с первого скрина (как в списке)
+-- cutting_materials заполняется каноническими токенами через запятую.
 DO $$
 DECLARE
   materials TEXT[] := ARRAY[
-    'Сталь углеродистая', 'Сталь легированная', 'Нержавеющая сталь', 'Чугун',
-    'Алюминий и сплавы', 'Латунь', 'Бронза', 'Титановые сплавы',
-    'Жаропрочные сплавы', 'Пластики (инженерные)'
+    'carbon_steel', 'alloy_steel', 'stainless_steel', 'cast_iron',
+    'aluminum', 'brass', 'bronze', 'titanium',
+    'superalloys', 'engineering_plastics'
   ];
   i INT;
   c_type BIGINT;
@@ -22,8 +23,12 @@ DECLARE
   mat TEXT;
   idx1 INT;
   idx2 INT;
+  cutter_type_text TEXT;
+  tool_construction_text TEXT;
+  mounting_type_text TEXT;
+  tool_material_text TEXT;
 BEGIN
-  FOR c_type IN SELECT unnest(ARRAY[0::BIGINT, 1001::BIGINT])
+  FOR c_type IN SELECT unnest(ARRAY[NULL::BIGINT, 1001::BIGINT])
   LOOP
     FOR i IN 1..100
     LOOP
@@ -44,12 +49,29 @@ BEGIN
         mat := materials[idx1] || ', ' || materials[idx2];
       END IF;
 
+      IF c_type IS NOT NULL AND c_type = 1001 THEN
+        cutter_type_text := 'end_mill';
+        tool_construction_text := 'solid';
+        mounting_type_text := 'shank';
+        tool_material_text := 'carbide';
+        n := 'Фреза концевая монолитная D' || round(cutting_d)::text || ' R' || round(corner_r)::text;
+      ELSE
+        cutter_type_text := 'face_mill';
+        tool_construction_text := 'indexable';
+        mounting_type_text := 'arbor';
+        tool_material_text := 'steel_body';
+        n := 'Фреза торцевая сборная D' || round(cutting_d)::text;
+      END IF;
+
       INSERT INTO public.milling_tool_catalog (
         name,
         cutting_materials,
         child_type_id,
+        cutter_type,
+        tool_construction,
         brand_id,
         shank_type_id,
+        mounting_type,
         coolant_through,
         shank_diameter_mm,
         overall_length_mm,
@@ -57,18 +79,23 @@ BEGIN
         flute_length_mm,
         corner_radius_mm,
         taper_angle_deg,
-        flutes_count,
+        teeth_count,
+        max_ramp_angle_deg,
         qty_on_stock,
         qty_in_use,
         notes,
         image_exists,
+        tool_material,
         is_deleted
       ) VALUES (
         n,
         mat,
         c_type,
+        cutter_type_text,
+        tool_construction_text,
         (random() * 6)::int,
         (random() * 6)::int,
+        mounting_type_text,
         random() < 0.5,
         round(shank_d, 3),
         round(overall_l, 3),
@@ -77,10 +104,12 @@ BEGIN
         round(corner_r, 3),
         round(taper_a, 3),
         (random() * 7)::int,
+        round((1 + random() * 14)::numeric, 3),
         (random() * 21)::int,
         (random() * 6)::int,
         NULL,
         NULL,
+        tool_material_text,
         false
       );
     END LOOP;
