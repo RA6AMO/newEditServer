@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS public.milling_tool_catalog (
     -- cutting_materials: материалы, которые режет инструмент (например: "сталь, алюминий, титан")
     cutting_materials TEXT NULL,
 
-    -- reference ids: ссылки на локальные справочники (FOREIGN KEY можно добавить позже)
+      -- reference ids: ссылки на локальные справочники (FOREIGN KEY можно добавить позже)
     -- child_type_id: идентификатор дочерней "логической" таблицы
     child_type_id BIGINT NULL,
     -- brand_id: производитель/бренд
@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS public.milling_tool_catalog (
     corner_radius_mm NUMERIC(10, 3) NULL DEFAULT 0,
     -- taper_angle_deg: угол конусности, градусы (для конических фрез)
     taper_angle_deg NUMERIC(10, 3) NULL,
+    -- пластины
+    inserts_milling TEXT NULL,
     -- flutes_count: количество зубьев/канавок (Z)
     flutes_count INTEGER NULL,
 
@@ -46,6 +48,12 @@ CREATE TABLE IF NOT EXISTS public.milling_tool_catalog (
     -- image_exists: ID изображения (строки) в public.milling_tool_images, связанного со слотом 'image_exists'
     -- NULL = изображения нет
     image_exists BIGINT NULL,
+
+    tool_material TEXT NULL,
+
+    rotation_direction TEXT NULL,
+
+    helix_angle_deg BIGINT NULL,
 
     -- is_deleted: признак soft delete (true = скрыта)
     is_deleted BOOLEAN NOT NULL DEFAULT false,
