@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Lan/CellUpdate/CellUpdateController.h"
 #include "Lan/RowAdd/RowController.h"
 
 #include <cstddef>
@@ -58,11 +59,17 @@ public:
     /// Записать один JSON-файл на запрос.
     bool log(const RowController::ParsedRequest &parsed) noexcept;
 
+    /// Записать один JSON-файл на запрос CellUpdate.
+    bool log(const CellUpdateController::ParsedRequest &parsed) noexcept;
+
     /// Записать один JSON-файл на запрос (сырой HTTP request).
     bool log(const drogon::HttpRequestPtr &req) noexcept;
 
     /// Преобразовать запрос в Json::Value (без записи на диск).
     static Json::Value toJson(const RowController::ParsedRequest &parsed);
+
+    /// Преобразовать CellUpdate-запрос в Json::Value (без записи на диск).
+    static Json::Value toJson(const CellUpdateController::ParsedRequest &parsed);
 
     /// Преобразовать HTTP request в Json::Value (без записи на диск).
     static Json::Value toJson(const drogon::HttpRequestPtr &req);

@@ -2,6 +2,7 @@
 #include "Lan/CellUpdate/CellUpdateErrors.h"
 #include "Lan/CellUpdate/CellUpdateService.h"
 #include "Lan/BlueprintSelector.h"
+#include "Helpers/RequestJsonLogger.h"
 #include "Loger/Logger.h"
 #include "Storage/MinioPlugin.h"
 
@@ -124,6 +125,9 @@ drogon::Task<drogon::HttpResponsePtr> CellUpdateController::updateCell(drogon::H
                                         "Invalid payload: expected JSON object",
                                         k400BadRequest);
         }
+
+        // Best-effort лог входящего запроса (payload + metadata attachments).
+        //(void)RequestJsonLogger{}.log(parsed);
 
         try
         {

@@ -32,8 +32,8 @@ drogon::Task<HardDeleteResult> HardDeleteService::execute(const HardDeleteReques
         co_return co_await executor->execute(request);
     }
 
-    // TODO: planner для остальных таблиц или явная ошибка "table not supported"
-    HardDeleteResult result;
-    result.rowId = request.rowId;
-    co_return result;
+    Logger::instance().error("HardDeleteService: hard delete is not supported for table: " + baseTable);
+    throw HardDeleteError("internal",
+                          "Hard delete is not supported for table",
+                          drogon::k500InternalServerError);
 }

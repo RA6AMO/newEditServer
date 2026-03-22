@@ -50,6 +50,9 @@ CREATE TABLE IF NOT EXISTS public.milling_tool_catalog (
     -- max_ramp_angle_deg: максимально допустимый угол наклонного врезания в материал, градусы
     max_ramp_angle_deg NUMERIC(10, 3) NULL,
 
+    -- helix_angle_deg: угол спирали, градусы
+    helix_angle_deg NUMERIC(10, 3) NULL,
+
     -- qty_on_stock: количество на складе (остаток), шт.
     qty_on_stock INTEGER NULL,
 
@@ -71,8 +74,6 @@ CREATE TABLE IF NOT EXISTS public.milling_tool_catalog (
     -- (например: right, left, neutral)
     rotation_direction TEXT NULL,
 
-    -- helix_angle_deg: угол спирали, градусы
-    helix_angle_deg NUMERIC(10, 3) NULL,
 
     -- is_deleted: признак soft delete (true = скрыта)
     is_deleted BOOLEAN NOT NULL DEFAULT false,
@@ -208,7 +209,10 @@ CREATE TABLE IF NOT EXISTS public.milling_tool_images (
 
     -- временные метки
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+
+    CONSTRAINT milling_tool_images_slot_allowed_chk
+      CHECK (slot IN ('image_exists'))
 );
 
 -- одно активное изображение на slot для конкретного инструмента

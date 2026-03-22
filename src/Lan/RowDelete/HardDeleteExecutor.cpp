@@ -2,6 +2,7 @@
 #include "Lan/RowDelete/DetailsCatalogHardDeleteExecutor.h"
 #include "Lan/RowDelete/DetailImagesHardDeleteExecutor.h"
 #include "Lan/RowDelete/HardDeleteExecutor.h"
+#include "Lan/RowDelete/MillingToolCatalogHardDeleteExecutor.h"
 #include "Lan/RowDelete/TechProcessCatalogHardDeleteExecutor.h"
 #include "Lan/RowDelete/TechProcessVersionsHardDeleteExecutor.h"
 #include "Lan/allTableList.h"
@@ -47,6 +48,7 @@ std::shared_ptr<HardDeleteExecutorRegistry> createDefaultHardDeleteExecutorRegis
     registry->registerExecutor("detail_images", std::make_shared<DetailImagesHardDeleteExecutor>());
     registry->registerExecutor("blueprint_details", std::make_shared<BlueprintDetailsHardDeleteExecutor>());
     registry->registerExecutor("details_catalog", std::make_shared<DetailsCatalogHardDeleteExecutor>(registry));
+    registry->registerExecutor("milling_tool_catalog", std::make_shared<MillingToolCatalogHardDeleteExecutor>());
 
     return registry;
 }

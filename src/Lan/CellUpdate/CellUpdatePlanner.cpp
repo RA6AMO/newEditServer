@@ -311,15 +311,20 @@ public:
         {
             const Json::Value fieldValue = fields[dbName];
             const bool isChild = (payloadBase != payloadTable);
-            int childTypeId = 0;
-            if (isChild && !tryGetTableIdByName(payloadTable, childTypeId))
+            int64_t childTypeId = 0;
+            if (isChild)
             {
-                Json::Value details;
-                details["table"] = payloadTable;
-                throw CellUpdateError("bad_request",
-                                      "Unknown child table",
-                                      drogon::k400BadRequest,
-                                      details);
+                int childTypeIdInt = 0;
+                if (!tryGetTableIdByName(payloadTable, childTypeIdInt))
+                {
+                    Json::Value details;
+                    details["table"] = payloadTable;
+                    throw CellUpdateError("bad_request",
+                                          "Unknown child table",
+                                          drogon::k400BadRequest,
+                                          details);
+                }
+                childTypeId = static_cast<int64_t>(childTypeIdInt);
             }
 
             DbOp op;

@@ -15,6 +15,140 @@
 
 namespace
 {
+std::string trimAscii(const std::string &s)
+{
+    size_t start = 0;
+    while (start < s.size() && std::isspace(static_cast<unsigned char>(s[start])))
+    {
+        ++start;
+    }
+    size_t end = s.size();
+    while (end > start && std::isspace(static_cast<unsigned char>(s[end - 1])))
+    {
+        --end;
+    }
+    return s.substr(start, end - start);
+}
+
+std::string toLowerAscii(std::string s)
+{
+    for (char &c : s)
+    {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return s;
+}
+
+bool isAsciiOnly(const std::string &s)
+{
+    for (unsigned char c : s)
+    {
+        if (c > 0x7F)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string normalizeCutterType(const Json::Value &value)
+{
+    if (!value.isString())
+    {
+        return {};
+    }
+    std::string normalized = trimAscii(value.asString());
+    if (normalized.empty())
+    {
+        return normalized;
+    }
+    // Безопасно понижаем регистр только для ASCII-строк.
+    // UTF-8 кириллицу не трогаем, чтобы не ломать байтовую последовательность.
+    if (isAsciiOnly(normalized))
+    {
+        normalized = toLowerAscii(std::move(normalized));
+    }
+    return normalized;
+}
+
+bool hasExplicitChildTypeId(const Json::Value &fields)
+{
+    if (!fields.isObject() || !fields.isMember(kChildTypeIdColumn))
+    {
+        return false;
+    }
+    const Json::Value &v = fields[kChildTypeIdColumn];
+    if (v.isInt64())
+    {
+        return v.asInt64() > 0;
+    }
+    if (v.isUInt64())
+    {
+        return v.asUInt64() > 0;
+    }
+    if (v.isInt())
+    {
+        return v.asInt() > 0;
+    }
+    if (v.isUInt())
+    {
+        return v.asUInt() > 0;
+    }
+    return false;
+}
+
+bool tryResolveChildTableByCutterType(const std::string &cutterType, std::string &outChildTable)
+{
+    static const std::unordered_map<std::string, std::string> kCutterTypeToChildTable = {
+        // Канонические англ. коды
+        {"end_mill", "end_mills_catalog"},
+        {"ball_end_mill", "ball_end_mills_catalog"},
+        {"corner_radius_end_mill", "corner_radius_end_mills_catalog"},
+        {"face_mill", "face_mills_catalog"},
+        //{"slot_mill", "slot_mills_catalog"},
+        {"chamfer_mill", "chamfer_mills_catalog"},
+        //{"taper_mill", "taper_mills_catalog"},
+        // Клиентские русские названия (ui labels)
+        {"Концевые", "end_mills_catalog"},
+        {"Шаровые", "ball_end_mills_catalog"},
+        {"Радиусные", "corner_radius_end_mills_catalog"},
+        {"Торцевые", "face_mills_catalog"},
+        //{"Пазовые", "slot_mills_catalog"},
+        {"Фасочные", "chamfer_mills_catalog"},
+        //{"Конические", "taper_mills_catalog"},
+        // Дополнительные распространенные формы (singular/lowercase)
+        {"концевые", "end_mills_catalog"},
+        {"шаровые", "ball_end_mills_catalog"},
+        {"радиусные", "corner_radius_end_mills_catalog"},
+        {"торцевые", "face_mills_catalog"},
+        //{"пазовые", "slot_mills_catalog"},
+        {"фасочные", "chamfer_mills_catalog"},
+        //{"конические", "taper_mills_catalog"},
+        {"Концевая", "end_mills_catalog"},
+        {"Шаровая", "ball_end_mills_catalog"},
+        {"Радиусная", "corner_radius_end_mills_catalog"},
+        {"Торцевая", "face_mills_catalog"},
+        //{"Пазовая", "slot_mills_catalog"},
+        {"Фасочная", "chamfer_mills_catalog"},
+        //{"Коническая", "taper_mills_catalog"},
+        {"концевая", "end_mills_catalog"},
+        {"шаровая", "ball_end_mills_catalog"},
+        {"радиусная", "corner_radius_end_mills_catalog"},
+        {"торцевая", "face_mills_catalog"},
+        //{"пазовая", "slot_mills_catalog"},
+        {"фасочная", "chamfer_mills_catalog"},
+        //{"коническая", "taper_mills_catalog"},
+    };
+
+    const auto it = kCutterTypeToChildTable.find(cutterType);
+    if (it == kCutterTypeToChildTable.end())
+    {
+        return false;
+    }
+    outChildTable = it->second;
+    return true;
+}
+
 bool isSafeIdentifier(const std::string &name)
 {
     if (name.empty())
@@ -352,8 +486,29 @@ public:
                 int tableId = 0;
                 if (tryGetTableIdByName(payloadTable, tableId))
                 {
-                    // Для дочерних таблиц всегда принудительно выставляем child_type_id.
-                    fields[kChildTypeIdColumn] = static_cast<Json::Int64>(tableId);
+                    // Для дочерних таблиц child_type_id должен соответствовать самой таблице.
+                    // Если клиент уже прислал корректное значение, не перетираем его.
+                    if (!(fields.isMember(kChildTypeIdColumn) &&
+                          fields[kChildTypeIdColumn].isIntegral() &&
+                          fields[kChildTypeIdColumn].asInt64() == tableId))
+                    {
+                        fields[kChildTypeIdColumn] = static_cast<Json::Int64>(tableId);
+                    }
+                }
+            }
+            else if (payloadTable == baseTable_ && !hasExplicitChildTypeId(fields))
+            {
+                // Для базовой таблицы автопроставляем child_type_id только по известному cutter_type.
+                // Неизвестный/пустой cutter_type оставляет запись "общей фрезой" (без child_type_id).
+                const std::string cutterType = normalizeCutterType(fields["cutter_type"]);
+                std::string childTable;
+                if (tryResolveChildTableByCutterType(cutterType, childTable))
+                {
+                    int tableId = 0;
+                    if (tryGetTableIdByName(childTable, tableId))
+                    {
+                        fields[kChildTypeIdColumn] = static_cast<Json::Int64>(tableId);
+                    }
                 }
             }
         }

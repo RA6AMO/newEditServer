@@ -142,6 +142,28 @@ Json::Value bodyToJson(const drogon::HttpRequestPtr &req,
     body["text"] = std::string(sv.data(), sv.size());
     return body;
 }
+
+Json::Value parsedToJson(const Json::Value &payload, const std::vector<AttachmentInput> &attachments)
+{
+    Json::Value root(Json::objectValue);
+    root["timestamp"] = nowIsoUtc();
+    root["payload"] = payload;
+
+    Json::Value arr(Json::arrayValue);
+    for (const auto &att : attachments)
+    {
+        Json::Value a(Json::objectValue);
+        a["id"] = att.id;
+        a["dbName"] = att.dbName;
+        a["role"] = att.role;
+        a["filename"] = att.filename;
+        a["mimeType"] = att.mimeType;
+        a["sizeBytes"] = static_cast<Json::UInt64>(att.data.size());
+        arr.append(std::move(a));
+    }
+    root["attachments"] = std::move(arr);
+    return root;
+}
 } // namespace
 
 RequestJsonLogger::RequestJsonLogger() : RequestJsonLogger(Options{}) {}
@@ -150,28 +172,12 @@ RequestJsonLogger::RequestJsonLogger(Options opt) : opt_(std::move(opt)) {}
 
 Json::Value RequestJsonLogger::toJson(const RowController::ParsedRequest &parsed)
 {
-    Json::Value root(Json::objectValue);
-    root["timestamp"] = nowIsoUtc();
-    root["payload"] = parsed.payload;
+    return parsedToJson(parsed.payload, parsed.attachments);
+}
 
-    if (true)
-    {
-        Json::Value arr(Json::arrayValue);
-        for (const auto &att : parsed.attachments)
-        {
-            Json::Value a(Json::objectValue);
-            a["id"] = att.id;
-            a["dbName"] = att.dbName;
-            a["role"] = att.role;
-            a["filename"] = att.filename;
-            a["mimeType"] = att.mimeType;
-            a["sizeBytes"] = static_cast<Json::UInt64>(att.data.size());
-            arr.append(std::move(a));
-        }
-        root["attachments"] = std::move(arr);
-    }
-
-    return root;
+Json::Value RequestJsonLogger::toJson(const CellUpdateController::ParsedRequest &parsed)
+{
+    return parsedToJson(parsed.payload, parsed.attachments);
 }
 
 Json::Value RequestJsonLogger::toJson(const drogon::HttpRequestPtr &req)
@@ -228,6 +234,40 @@ bool RequestJsonLogger::log(const RowController::ParsedRequest &parsed) noexcept
             }
             root["attachments"] = std::move(arr);
         }
+
+        const std::string filename = nowForFilenameUtc() + "_" + uuidV4() + ".json";
+        const std::filesystem::path fullPath = base / filename;
+
+        Json::StreamWriterBuilder builder;
+        builder["indentation"] = "  ";
+
+        std::ofstream out(fullPath, std::ios::out | std::ios::binary);
+        if (!out.is_open())
+            return false;
+
+        out << Json::writeString(builder, root);
+        out.flush();
+        return static_cast<bool>(out);
+    }
+    catch (...)
+    {
+        return false;
+    }
+}
+
+bool RequestJsonLogger::log(const CellUpdateController::ParsedRequest &parsed) noexcept
+{
+    try
+    {
+        if (exceedsPayloadLimit(parsed.payload, opt_.maxPayloadBytes))
+        {
+            return false;
+        }
+
+        const std::filesystem::path base(opt_.baseDir.empty() ? "./logs/requests" : opt_.baseDir);
+        std::filesystem::create_directories(base);
+
+        Json::Value root = toJson(parsed);
 
         const std::string filename = nowForFilenameUtc() + "_" + uuidV4() + ".json";
         const std::filesystem::path fullPath = base / filename;
