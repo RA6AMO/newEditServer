@@ -1,4 +1,4 @@
-#include "Lan/RowDelete/MillingToolCatalogHardDeleteExecutor.h"
+#include "Lan/RowDelete/CatalogWithImagesHardDeleteExecutor.h"
 #include "Lan/RowDelete/HardDeleteService.h"
 
 #include "Loger/Logger.h"
@@ -6,30 +6,71 @@
 
 #include <drogon/drogon.h>
 
+#include <cctype>
 #include <string>
 
-drogon::Task<HardDeleteResult> MillingToolCatalogHardDeleteExecutor::execute(const HardDeleteRequest &request)
+namespace
+{
+bool isSafeIdentifier(const std::string &name)
+{
+    if (name.empty())
+    {
+        return false;
+    }
+    for (const char c : name)
+    {
+        if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_'))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string quoteIdent(const std::string &name)
+{
+    return "\"" + name + "\"";
+}
+} // namespace
+
+CatalogWithImagesHardDeleteExecutor::CatalogWithImagesHardDeleteExecutor(CatalogWithImagesDeleteSpec spec)
+    : spec_(std::move(spec))
+{
+}
+
+drogon::Task<HardDeleteResult> CatalogWithImagesHardDeleteExecutor::execute(const HardDeleteRequest &request)
 {
     HardDeleteResult result;
     result.rowId = request.rowId;
 
+    if (!isSafeIdentifier(spec_.schema) ||
+        !isSafeIdentifier(spec_.catalogTable) ||
+        !isSafeIdentifier(spec_.imagesTable) ||
+        !isSafeIdentifier(spec_.imageFkColumn))
+    {
+        throw HardDeleteError("internal",
+                              "Invalid catalog-with-images delete spec",
+                              drogon::k500InternalServerError);
+    }
+
     auto dbClient = drogon::app().getDbClient("default");
 
-    auto catalogRows = co_await dbClient->execSqlCoro(
-        "SELECT id FROM public.milling_tool_catalog WHERE id = $1",
-        request.rowId);
+    const std::string catalogSql =
+        "SELECT id FROM " + quoteIdent(spec_.schema) + "." + quoteIdent(spec_.catalogTable) + " WHERE id = $1";
+    auto catalogRows = co_await dbClient->execSqlCoro(catalogSql, request.rowId);
 
     if (catalogRows.empty())
     {
-        Logger::instance().error("HardDeleteService: milling_tool_catalog not found or already deleted: id=" +
-                                 std::to_string(request.rowId));
+        Logger::instance().error("HardDeleteService: " + spec_.catalogTable +
+                                 " not found or already deleted: id=" + std::to_string(request.rowId));
         co_return result;
     }
 
-    auto imageRows = co_await dbClient->execSqlCoro(
+    const std::string imagesSql =
         "SELECT id, big_bucket, big_object_key, small_bucket, small_object_key "
-        "FROM public.milling_tool_images WHERE tool_id = $1",
-        request.rowId);
+        "FROM " + quoteIdent(spec_.schema) + "." + quoteIdent(spec_.imagesTable) +
+        " WHERE " + quoteIdent(spec_.imageFkColumn) + " = $1";
+    auto imageRows = co_await dbClient->execSqlCoro(imagesSql, request.rowId);
 
     if (!imageRows.empty())
     {
@@ -88,13 +129,17 @@ drogon::Task<HardDeleteResult> MillingToolCatalogHardDeleteExecutor::execute(con
     {
         trans = co_await dbClient->newTransactionCoro();
 
-        auto deleteImagesBinder = (*trans << "DELETE FROM public.milling_tool_images WHERE tool_id = $1");
+        auto deleteImagesBinder =
+            (*trans << ("DELETE FROM " + quoteIdent(spec_.schema) + "." + quoteIdent(spec_.imagesTable) +
+                        " WHERE " + quoteIdent(spec_.imageFkColumn) + " = $1"));
         deleteImagesBinder << request.rowId;
         (void)co_await drogon::orm::internal::SqlAwaiter(std::move(deleteImagesBinder));
 
-        auto deleteToolBinder = (*trans << "DELETE FROM public.milling_tool_catalog WHERE id = $1");
-        deleteToolBinder << request.rowId;
-        (void)co_await drogon::orm::internal::SqlAwaiter(std::move(deleteToolBinder));
+        auto deleteCatalogBinder =
+            (*trans << ("DELETE FROM " + quoteIdent(spec_.schema) + "." + quoteIdent(spec_.catalogTable) +
+                        " WHERE id = $1"));
+        deleteCatalogBinder << request.rowId;
+        (void)co_await drogon::orm::internal::SqlAwaiter(std::move(deleteCatalogBinder));
     }
     catch (const std::exception &)
     {
@@ -106,7 +151,7 @@ drogon::Task<HardDeleteResult> MillingToolCatalogHardDeleteExecutor::execute(con
             }
             catch (const std::exception &rollbackError)
             {
-                Logger::instance().error("MillingToolCatalogHardDeleteExecutor rollback failed: " +
+                Logger::instance().error("CatalogWithImagesHardDeleteExecutor rollback failed: " +
                                          std::string(rollbackError.what()));
             }
         }

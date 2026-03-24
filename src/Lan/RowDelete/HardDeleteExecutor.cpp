@@ -1,8 +1,8 @@
 #include "Lan/RowDelete/BlueprintDetailsHardDeleteExecutor.h"
+#include "Lan/RowDelete/CatalogWithImagesHardDeleteExecutor.h"
 #include "Lan/RowDelete/DetailsCatalogHardDeleteExecutor.h"
 #include "Lan/RowDelete/DetailImagesHardDeleteExecutor.h"
 #include "Lan/RowDelete/HardDeleteExecutor.h"
-#include "Lan/RowDelete/MillingToolCatalogHardDeleteExecutor.h"
 #include "Lan/RowDelete/TechProcessCatalogHardDeleteExecutor.h"
 #include "Lan/RowDelete/TechProcessVersionsHardDeleteExecutor.h"
 #include "Lan/allTableList.h"
@@ -39,6 +39,20 @@ std::shared_ptr<HardDeleteExecutorRegistry> createDefaultHardDeleteExecutorRegis
 {
     auto registry = std::make_shared<HardDeleteExecutorRegistry>();
 
+    // Для instrument catalog family новый catalog-with-images должен
+    // подключаться через InstrumentCatalogSpec в allTableList.h.
+    for (const auto &spec : kInstrumentCatalogSpecs)
+    {
+        registry->registerExecutor(spec.baseTable,
+                                   std::make_shared<CatalogWithImagesHardDeleteExecutor>(
+                                       CatalogWithImagesDeleteSpec{
+                                           spec.baseTable,
+                                           spec.imagesTable,
+                                           spec.imageFkColumn,
+                                           spec.schema,
+                                       }));
+    }
+
     registry->registerExecutor("tech_process_versions",
                               std::make_shared<TechProcessVersionsHardDeleteExecutor>());
 
@@ -48,7 +62,6 @@ std::shared_ptr<HardDeleteExecutorRegistry> createDefaultHardDeleteExecutorRegis
     registry->registerExecutor("detail_images", std::make_shared<DetailImagesHardDeleteExecutor>());
     registry->registerExecutor("blueprint_details", std::make_shared<BlueprintDetailsHardDeleteExecutor>());
     registry->registerExecutor("details_catalog", std::make_shared<DetailsCatalogHardDeleteExecutor>(registry));
-    registry->registerExecutor("milling_tool_catalog", std::make_shared<MillingToolCatalogHardDeleteExecutor>());
 
     return registry;
 }

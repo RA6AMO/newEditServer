@@ -635,13 +635,15 @@ std::shared_ptr<ITableCellUpdatePlanner> CellUpdatePlannerRegistry::getPlanner(c
 std::shared_ptr<CellUpdatePlannerRegistry> createDefaultCellUpdatePlannerRegistry()
 {
     auto registry = std::make_shared<CellUpdatePlannerRegistry>();
-    const std::string &defaultTableName = kTableNames.at(kDefaultTableId);
-    registry->registerPlanner(defaultTableName,
-                              std::make_shared<ImageSlotsUpdatePlanner>(
-                                  defaultTableName,
-                                  kTableMinioBySlot.at(defaultTableName),
-                                  "tool_id",
-                                  "public"));
+    for (const auto &spec : kInstrumentCatalogSpecs)
+    {
+        registry->registerPlanner(spec.baseTable,
+                                  std::make_shared<ImageSlotsUpdatePlanner>(
+                                      spec.baseTable,
+                                      spec.imagesTable,
+                                      spec.imageFkColumn,
+                                      spec.schema));
+    }
     registry->registerPlanner("details_catalog",
                               std::make_shared<ImageSlotsUpdatePlanner>(
                                   "details_catalog",

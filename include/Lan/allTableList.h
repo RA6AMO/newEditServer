@@ -6,22 +6,6 @@
 #include <unordered_set>
 #include <vector>
 
-inline const std::unordered_map<int, std::string> kTableNames = {
-    {1, "milling_tool_catalog"},
-    {1001, "end_mills_catalog"},
-    {1002, "ball_end_mills_catalog"},
-    {1003, "corner_radius_end_mills_catalog"},
-    {1004, "face_mills_catalog"},
-    //{1005, "slot_mills_catalog"},
-    {1005, "chamfer_mills_catalog"},
-    //{1007, "taper_mills_catalog"},
-    {3, "details_catalog"},
-    {4, "blueprint_details"},
-    {5, "tech_process_catalog"},
-    {6, "tech_process_versions"}
-};
-
-inline const int kDefaultTableId = 1;
 inline const std::string kChildTypeIdColumn = "child_type_id";
 
 struct ChildTableSpec
@@ -30,50 +14,228 @@ struct ChildTableSpec
     std::vector<std::string> exclude;
 };
 
+struct InstrumentVirtualChildSpec
+{
+    int nodeId = 0;
+    std::string tableName;
+    std::vector<std::string> exclude;
+    std::vector<std::string> typeBindings;
+};
+
+struct InstrumentCatalogSpec
+{
+    int baseNodeId = 0;
+    std::string baseTable;
+    std::string imagesTable;
+    std::string imageFkColumn;
+    std::string objectType;
+    std::string schema = "public";
+    bool supportsSoftDelete = true;
+    std::vector<InstrumentVirtualChildSpec> virtualChildren;
+};
+
 /*
-Нужно раскомментировать/добавить:
-{"end_mills_catalog", {"milling_tool_catalog", {"col_a", "col_b"}}},
-end_mills_catalog — имя дочерней таблицы (логическое, для клиента).
-milling_tool_catalog — родитель (реальная таблица в БД).
-Вектор — список колонок, которые нужно скрыть для ребёнка. Если скрывать пока ничего не нужно, оставь пустой: {}.
-То есть минимально:
-{"end_mills_catalog", {"milling_tool_catalog", {}}},
-После этого resolveBaseTable("end_mills_catalog") будет возвращать milling_tool_catalog, и SQL пойдёт в реальную таблицу.
+Центральное описание family инструментальных catalog-таблиц.
+
+Как добавить новый инструментальный каталог:
+1. Создать физическую catalog-таблицу и её таблицу изображений в SQL-миграциях.
+2. Добавить сюда новый InstrumentCatalogSpec:
+   - baseNodeId: id базовой logical table для клиента;
+   - baseTable: физическая таблица каталога;
+   - imagesTable: таблица image-slots;
+   - imageFkColumn: FK из imagesTable в catalog;
+   - objectType: тип для global_object_registry;
+   - schema: обычно "public";
+   - supportsSoftDelete: есть ли is_deleted/deleted_at;
+   - virtualChildren: logical children этой базы.
+3. Для каждого virtual child указать:
+   - nodeId: id logical table для клиента;
+   - tableName: logical table name;
+   - exclude: какие колонки скрываем у ребёнка;
+   - typeBindings: какие значения доменного type-поля должны маппиться в этого ребёнка
+     при вставке в base table.
+4. Больше не добавляйте вручную записи в planner/executor registries для instrument family:
+   add/update/delete берут конфигурацию из этого spec.
 */
-
-// Виртуальные "дети": используют таблицу parent, но скрывают указанные колонки.
-inline const std::unordered_map<std::string, ChildTableSpec> kChildTables = {
-     {"end_mills_catalog", {"milling_tool_catalog", {}}},
-     {"ball_end_mills_catalog", {"milling_tool_catalog", {}}},
-     {"corner_radius_end_mills_catalog", {"milling_tool_catalog", {}}},
-     {"face_mills_catalog", {"milling_tool_catalog", {}}},
-     //{"slot_mills_catalog", {"milling_tool_catalog", {}}},
-     {"chamfer_mills_catalog", {"milling_tool_catalog", {}}},
-     //{"taper_mills_catalog", {"milling_tool_catalog", {}}},
+inline const std::vector<InstrumentCatalogSpec> kInstrumentCatalogSpecs = {
+    {
+        1,
+        "milling_tool_catalog",
+        "milling_tool_images",
+        "tool_id",
+        "milling_tool",
+        "public",
+        true,
+        {
+            {
+                1001,
+                "end_mills_catalog",
+                {},
+                {"end_mill", "Концевые", "концевые", "Концевая", "концевая"},
+            },
+            {
+                1002,
+                "ball_end_mills_catalog",
+                {},
+                {"ball_end_mill", "Шаровые", "шаровые", "Шаровая", "шаровая"},
+            },
+            {
+                1003,
+                "corner_radius_end_mills_catalog",
+                {},
+                {"corner_radius_end_mill", "Радиусные", "радиусные", "Радиусная", "радиусная"},
+            },
+            {
+                1004,
+                "face_mills_catalog",
+                {},
+                {"face_mill", "Торцевые", "торцевые", "Торцевая", "торцевая"},
+            },
+            {
+                1005,
+                "chamfer_mills_catalog",
+                {},
+                {"chamfer_mill", "Фасочные", "фасочные", "Фасочная", "фасочная"},
+            },
+            // {
+            //     1006,
+            //     "slot_mills_catalog",
+            //     {},
+            //     {"slot_mill", "Пазовые", "пазовые", "Пазовая", "пазовая"},
+            // },
+            // {
+            //     1007,
+            //     "taper_mills_catalog",
+            //     {},
+            //     {"taper_mill", "Конические", "конические", "Коническая", "коническая"},
+            // },
+        },
+    },
 };
 
-inline const std::unordered_map<std::string, std::string> kTableMinioBySlot = {
-    {"milling_tool_catalog", "milling_tool_images"},
-    {"details_catalog", "detail_images"},
-};
+inline const int kDefaultTableId =
+    kInstrumentCatalogSpecs.empty() ? 0 : kInstrumentCatalogSpecs.front().baseNodeId;
+
+inline const InstrumentCatalogSpec *findInstrumentCatalogSpecByBaseTable(const std::string &baseTable)
+{
+    for (const auto &spec : kInstrumentCatalogSpecs)
+    {
+        if (spec.baseTable == baseTable)
+        {
+            return &spec;
+        }
+    }
+    return nullptr;
+}
+
+inline bool tryResolveInstrumentChildTableByTypeValue(const std::string &baseTable,
+                                                      const std::string &typeValue,
+                                                      std::string &outChildTable)
+{
+    const InstrumentCatalogSpec *spec = findInstrumentCatalogSpecByBaseTable(baseTable);
+    if (!spec)
+    {
+        return false;
+    }
+    for (const auto &child : spec->virtualChildren)
+    {
+        for (const auto &binding : child.typeBindings)
+        {
+            if (binding == typeValue)
+            {
+                outChildTable = child.tableName;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+inline std::unordered_map<int, std::string> buildTableNames()
+{
+    std::unordered_map<int, std::string> out;
+    for (const auto &spec : kInstrumentCatalogSpecs)
+    {
+        out.emplace(spec.baseNodeId, spec.baseTable);
+        for (const auto &child : spec.virtualChildren)
+        {
+            out.emplace(child.nodeId, child.tableName);
+        }
+    }
+    out.emplace(3, "details_catalog");
+    out.emplace(4, "blueprint_details");
+    out.emplace(5, "tech_process_catalog");
+    out.emplace(6, "tech_process_versions");
+    return out;
+}
+
+inline std::unordered_map<std::string, ChildTableSpec> buildChildTables()
+{
+    std::unordered_map<std::string, ChildTableSpec> out;
+    for (const auto &spec : kInstrumentCatalogSpecs)
+    {
+        for (const auto &child : spec.virtualChildren)
+        {
+            out.emplace(child.tableName, ChildTableSpec{spec.baseTable, child.exclude});
+        }
+    }
+    return out;
+}
+
+inline std::unordered_map<std::string, std::string> buildTableMinioBySlot()
+{
+    std::unordered_map<std::string, std::string> out;
+    for (const auto &spec : kInstrumentCatalogSpecs)
+    {
+        out.emplace(spec.baseTable, spec.imagesTable);
+    }
+    out.emplace("details_catalog", "detail_images");
+    return out;
+}
+
+inline std::unordered_set<std::string> buildSoftDeleteTables()
+{
+    std::unordered_set<std::string> out;
+    for (const auto &spec : kInstrumentCatalogSpecs)
+    {
+        if (spec.supportsSoftDelete)
+        {
+            out.emplace(spec.baseTable);
+        }
+    }
+    out.emplace("details_catalog");
+    out.emplace("blueprint_details");
+    out.emplace("tech_process_catalog");
+    out.emplace("tech_process_versions");
+    return out;
+}
+
+inline std::unordered_map<std::string, std::string> buildTableObjectTypes()
+{
+    std::unordered_map<std::string, std::string> out;
+    for (const auto &spec : kInstrumentCatalogSpecs)
+    {
+        out.emplace(spec.baseTable, spec.objectType);
+    }
+    out.emplace("details_catalog", "detail");
+    out.emplace("blueprint_details", "blueprint_detail");
+    out.emplace("tech_process_catalog", "tech_process");
+    out.emplace("tech_process_versions", "tech_process_version");
+    return out;
+}
+
+inline const std::unordered_map<int, std::string> kTableNames = buildTableNames();
+
+// Виртуальные "дети": используют parent-таблицу, но при выдаче схемы скрывают exclude-колонки.
+inline const std::unordered_map<std::string, ChildTableSpec> kChildTables = buildChildTables();
+
+inline const std::unordered_map<std::string, std::string> kTableMinioBySlot = buildTableMinioBySlot();
 
 // Таблицы с поддержкой soft delete (is_deleted, deleted_at).
-inline const std::unordered_set<std::string> kSoftDeleteTables = {
-    "milling_tool_catalog",
-    "details_catalog",
-    "blueprint_details",
-    "tech_process_catalog",
-    "tech_process_versions"
-};
+inline const std::unordered_set<std::string> kSoftDeleteTables = buildSoftDeleteTables();
 
 // Маппинг базовой таблицы -> object_type для global_object_registry.
-inline const std::unordered_map<std::string, std::string> kTableObjectTypes = {
-    {"milling_tool_catalog", "milling_tool"},
-    {"details_catalog", "detail"},
-    {"blueprint_details", "blueprint_detail"},
-    {"tech_process_catalog", "tech_process"},
-    {"tech_process_versions", "tech_process_version"},
-};
+inline const std::unordered_map<std::string, std::string> kTableObjectTypes = buildTableObjectTypes();
 
 inline bool tryGetTableNameById(int nodeId, std::string &outName)
 {

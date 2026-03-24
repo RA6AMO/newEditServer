@@ -97,58 +97,6 @@ bool hasExplicitChildTypeId(const Json::Value &fields)
     return false;
 }
 
-bool tryResolveChildTableByCutterType(const std::string &cutterType, std::string &outChildTable)
-{
-    static const std::unordered_map<std::string, std::string> kCutterTypeToChildTable = {
-        // Канонические англ. коды
-        {"end_mill", "end_mills_catalog"},
-        {"ball_end_mill", "ball_end_mills_catalog"},
-        {"corner_radius_end_mill", "corner_radius_end_mills_catalog"},
-        {"face_mill", "face_mills_catalog"},
-        //{"slot_mill", "slot_mills_catalog"},
-        {"chamfer_mill", "chamfer_mills_catalog"},
-        //{"taper_mill", "taper_mills_catalog"},
-        // Клиентские русские названия (ui labels)
-        {"Концевые", "end_mills_catalog"},
-        {"Шаровые", "ball_end_mills_catalog"},
-        {"Радиусные", "corner_radius_end_mills_catalog"},
-        {"Торцевые", "face_mills_catalog"},
-        //{"Пазовые", "slot_mills_catalog"},
-        {"Фасочные", "chamfer_mills_catalog"},
-        //{"Конические", "taper_mills_catalog"},
-        // Дополнительные распространенные формы (singular/lowercase)
-        {"концевые", "end_mills_catalog"},
-        {"шаровые", "ball_end_mills_catalog"},
-        {"радиусные", "corner_radius_end_mills_catalog"},
-        {"торцевые", "face_mills_catalog"},
-        //{"пазовые", "slot_mills_catalog"},
-        {"фасочные", "chamfer_mills_catalog"},
-        //{"конические", "taper_mills_catalog"},
-        {"Концевая", "end_mills_catalog"},
-        {"Шаровая", "ball_end_mills_catalog"},
-        {"Радиусная", "corner_radius_end_mills_catalog"},
-        {"Торцевая", "face_mills_catalog"},
-        //{"Пазовая", "slot_mills_catalog"},
-        {"Фасочная", "chamfer_mills_catalog"},
-        //{"Коническая", "taper_mills_catalog"},
-        {"концевая", "end_mills_catalog"},
-        {"шаровая", "ball_end_mills_catalog"},
-        {"радиусная", "corner_radius_end_mills_catalog"},
-        {"торцевая", "face_mills_catalog"},
-        //{"пазовая", "slot_mills_catalog"},
-        {"фасочная", "chamfer_mills_catalog"},
-        //{"коническая", "taper_mills_catalog"},
-    };
-
-    const auto it = kCutterTypeToChildTable.find(cutterType);
-    if (it == kCutterTypeToChildTable.end())
-    {
-        return false;
-    }
-    outChildTable = it->second;
-    return true;
-}
-
 bool isSafeIdentifier(const std::string &name)
 {
     if (name.empty())
@@ -502,7 +450,7 @@ public:
                 // Неизвестный/пустой cutter_type оставляет запись "общей фрезой" (без child_type_id).
                 const std::string cutterType = normalizeCutterType(fields["cutter_type"]);
                 std::string childTable;
-                if (tryResolveChildTableByCutterType(cutterType, childTable))
+                if (tryResolveInstrumentChildTableByTypeValue(baseTable_, cutterType, childTable))
                 {
                     int tableId = 0;
                     if (tryGetTableIdByName(childTable, tableId))
@@ -750,19 +698,18 @@ std::shared_ptr<ITableRowWritePlanner> RowWritePlannerRegistry::getPlanner(const
 
 std::shared_ptr<RowWritePlannerRegistry> createDefaultRowWritePlannerRegistry()
 {
-    // Реестр расширения:
-    // - Добавляйте сюда новые таблицы/планировщики.
-    // - Если таблица использует ту же схему images-by-slot, используйте ImageSlotsPlanner.
-    // - Если появляется новый тип вложений, создайте свой planner (например FileSlotsPlanner)
-    //   и зарегистрируйте его здесь.
+    // Для instrument catalog family новый catalog-with-images подключается через
+    // InstrumentCatalogSpec в allTableList.h, а не через копирование ещё одного planner.
     auto registry = std::make_shared<RowWritePlannerRegistry>();
-    const std::string &defaultTableName = kTableNames.at(kDefaultTableId);
-    registry->registerPlanner(defaultTableName,
-                              std::make_shared<ImageSlotsPlanner>(
-                                    defaultTableName,
-                                    kTableMinioBySlot.at(defaultTableName),
-                                    "tool_id",
-                                    "public"));
+    for (const auto &spec : kInstrumentCatalogSpecs)
+    {
+        registry->registerPlanner(spec.baseTable,
+                                  std::make_shared<ImageSlotsPlanner>(
+                                      spec.baseTable,
+                                      spec.imagesTable,
+                                      spec.imageFkColumn,
+                                      spec.schema));
+    }
     registry->registerPlanner("details_catalog",
                               std::make_shared<DetailsCatalogPlanner>(
                                   "details_catalog",
