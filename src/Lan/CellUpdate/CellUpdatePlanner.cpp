@@ -1,5 +1,6 @@
 #include "Lan/CellUpdate/CellUpdatePlanner.h"
 #include "Lan/CellUpdate/CellUpdateErrors.h"
+#include "Lan/RowAdd/RowValidationGuards.h"
 #include "Lan/allTableList.h"
 #include "TableInfoCache.h"
 
@@ -120,7 +121,7 @@ class ImageSlotsUpdatePlanner : public ITableCellUpdatePlanner
 public:
     /// conflictWherePredicate: для таблиц с частичным уникальным индексом (например detail_images
     /// с ux_detail_images_detail_slot_active WHERE is_deleted = false) задаёт предикат ON CONFLICT,
-    /// например " WHERE is_deleted = false". Для полного UNIQUE (milling_tool_images) — пустая строка.
+    /// например " WHERE is_deleted = false".
     ImageSlotsUpdatePlanner(std::string tableName,
                             std::string imagesTableName,
                             std::string fkColumn,
@@ -197,6 +198,7 @@ public:
             throw std::runtime_error("TableInfoCache is not initialized");
         }
         const std::string payloadTable = payload["table"].asString();
+        const std::string payloadBaseTable = resolveBaseTable(payloadTable);
         auto colsPtr = co_await cache->getColumns(payloadTable);
         if (!colsPtr || !colsPtr->isArray())
         {
@@ -245,6 +247,11 @@ public:
             err.message = "Invalid payload: empty fields for non-image type";
             err.details["dbName"] = dbName;
             co_return err;
+        }
+
+        if (const auto enumErr = rowadd::validateInstrumentEnumFields(fields, payloadTable, payloadBaseTable))
+        {
+            co_return enumErr;
         }
 
         if (!parsed.attachments.empty())
@@ -642,7 +649,8 @@ std::shared_ptr<CellUpdatePlannerRegistry> createDefaultCellUpdatePlannerRegistr
                                       spec.baseTable,
                                       spec.imagesTable,
                                       spec.imageFkColumn,
-                                      spec.schema));
+                                      spec.schema,
+                                      " WHERE is_deleted = false"));
     }
     registry->registerPlanner("details_catalog",
                               std::make_shared<ImageSlotsUpdatePlanner>(

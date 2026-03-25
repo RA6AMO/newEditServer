@@ -99,6 +99,26 @@
             "batch_size": 100,
             "use_advisory_lock": true,
             "advisory_lock_key": 739006
+          },
+          {
+            "table": "special_milling_tool_catalog",
+            "retention_days": 0,
+            "retention_hours": 0,
+            "retention_minutes": 0,
+            "retention_seconds": 3,
+            "batch_size": 100,
+            "use_advisory_lock": true,
+            "advisory_lock_key": 739004
+          },
+          {
+            "table": "drilling_tool_catalog",
+            "retention_days": 0,
+            "retention_hours": 0,
+            "retention_minutes": 0,
+            "retention_seconds": 3,
+            "batch_size": 100,
+            "use_advisory_lock": true,
+            "advisory_lock_key": 739005
           }
         ]
       }

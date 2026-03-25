@@ -1,7 +1,9 @@
 #include "Lan/RowAdd/TechProcessVersionsPlanner.h"
+#include "Lan/RowAdd/RowValidationGuards.h"
 
 #include "Lan/allTableList.h"
 #include "Loger/Logger.h"
+#include "TableInfoCache.h"
 
 #include <drogon/drogon.h>
 
@@ -9,6 +11,7 @@
 #include <functional>
 #include <set>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace
 {
@@ -31,30 +34,6 @@ bool isSafeIdentifier(const std::string &name)
 std::string quoteIdent(const std::string &name)
 {
     return "\"" + name + "\"";
-}
-
-void bindJsonValue(drogon::orm::internal::SqlBinder &binder, const Json::Value &value)
-{
-    if (value.isNull())
-    {
-        binder << nullptr;
-    }
-    else if (value.isBool())
-    {
-        binder << value.asBool();
-    }
-    else if (value.isInt() || value.isInt64() || value.isUInt() || value.isUInt64() || value.isDouble())
-    {
-        binder << value.asString();
-    }
-    else if (value.isString())
-    {
-        binder << value.asString();
-    }
-    else
-    {
-        throw std::runtime_error("Invalid field value type: expected scalar");
-    }
 }
 
 bool isPositiveVersionNumber(const Json::Value &value)
@@ -162,6 +141,38 @@ drogon::Task<std::optional<ValidationError>> TechProcessVersionsPlanner::validat
 
     const Json::Value &fields = payload["fields"];
     const Json::Value &types = payload["types"];
+
+    auto cache = drogon::app().getPlugin<TableInfoCache>();
+    if (!cache)
+    {
+        LOG_ERROR("TechProcessVersionsPlanner: TableInfoCache is not initialized");
+        throw std::runtime_error("TableInfoCache is not initialized");
+    }
+    auto colsPtr = co_await cache->getColumns(payloadTable);
+    if (!colsPtr || !colsPtr->isArray())
+    {
+        LOG_ERROR("TechProcessVersionsPlanner: TableInfoCache returned invalid columns");
+        throw std::runtime_error("TableInfoCache returned invalid columns");
+    }
+    const std::unordered_set<std::string> textColumns = rowadd::collectTextColumns(*colsPtr);
+    for (const auto &fieldName : fields.getMemberNames())
+    {
+        if (textColumns.find(fieldName) == textColumns.end())
+        {
+            continue;
+        }
+        const auto issue = rowadd::validateTextValue(fieldName, fields[fieldName]);
+        if (!issue)
+        {
+            continue;
+        }
+        err.code = "bad_request";
+        err.message = issue->message;
+        err.details = issue->details;
+        err.details["table"] = payloadTable;
+        co_return err;
+    }
+
     for (const auto &key : fields.getMemberNames())
     {
         if (kWritableFields.find(key) == kWritableFields.end() &&
@@ -226,8 +237,8 @@ drogon::Task<std::optional<ValidationError>> TechProcessVersionsPlanner::validat
         {
             auto dbClient = drogon::app().getDbClient("default");
             auto binder = (*dbClient << "SELECT ($1::timestamptz < $2::timestamptz) AS is_valid");
-            bindJsonValue(binder, fields["effective_from"]);
-            bindJsonValue(binder, fields["effective_to"]);
+            rowadd::bindJsonValue(binder, fields["effective_from"]);
+            rowadd::bindJsonValue(binder, fields["effective_to"]);
             const auto rows = co_await drogon::orm::internal::SqlAwaiter(std::move(binder));
             if (rows.empty() || !rows[0]["is_valid"].as<bool>())
             {
@@ -285,7 +296,7 @@ drogon::Task<int64_t> TechProcessVersionsPlanner::insertBaseRow(
         }
         columns.push_back(name);
         const Json::Value v = fields[name];
-        binders.push_back([v](drogon::orm::internal::SqlBinder &binder) { bindJsonValue(binder, v); });
+        binders.push_back([v](drogon::orm::internal::SqlBinder &binder) { rowadd::bindJsonValue(binder, v); });
     }
 
     std::string sql;

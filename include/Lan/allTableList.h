@@ -1,12 +1,38 @@
 #pragma once
 
 #include <algorithm>
+#include <cctype>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
 inline const std::string kChildTypeIdColumn = "child_type_id";
+inline const std::string kDefaultInstrumentTypeColumn = "cutter_type";
+
+inline std::string normalizeInstrumentTypeBinding(std::string value)
+{
+    const auto isSpace = [](unsigned char ch) { return std::isspace(ch) != 0; };
+    value.erase(value.begin(),
+                std::find_if(value.begin(),
+                             value.end(),
+                             [&](char ch) { return !isSpace(static_cast<unsigned char>(ch)); }));
+    value.erase(std::find_if(value.rbegin(),
+                             value.rend(),
+                             [&](char ch) { return !isSpace(static_cast<unsigned char>(ch)); })
+                    .base(),
+                value.end());
+
+    for (char &ch : value)
+    {
+        const unsigned char uc = static_cast<unsigned char>(ch);
+        if (uc <= 0x7F)
+        {
+            ch = static_cast<char>(std::tolower(uc));
+        }
+    }
+    return value;
+}
 
 struct ChildTableSpec
 {
@@ -32,6 +58,8 @@ struct InstrumentCatalogSpec
     std::string schema = "public";
     bool supportsSoftDelete = true;
     std::vector<InstrumentVirtualChildSpec> virtualChildren;
+    std::unordered_map<std::string, std::vector<std::string>> enumAllowlist;
+    std::string typeColumn = kDefaultInstrumentTypeColumn;
 };
 
 /*
@@ -48,11 +76,13 @@ struct InstrumentCatalogSpec
    - schema: обычно "public";
    - supportsSoftDelete: есть ли is_deleted/deleted_at;
    - virtualChildren: logical children этой базы.
+   - enumAllowlist: допустимые enum-like текстовые значения по колонкам (например typeColumn/mounting_type).
+   - typeColumn: имя доменного discriminator-поля (например cutter_type/drill_type).
 3. Для каждого virtual child указать:
    - nodeId: id logical table для клиента;
    - tableName: logical table name;
    - exclude: какие колонки скрываем у ребёнка;
-   - typeBindings: какие значения доменного type-поля должны маппиться в этого ребёнка
+   - typeBindings: какие значения доменного type-поля из typeColumn должны маппиться в этого ребёнка
      при вставке в base table.
 4. Больше не добавляйте вручную записи в planner/executor registries для instrument family:
    add/update/delete берут конфигурацию из этого spec.
@@ -110,6 +140,215 @@ inline const std::vector<InstrumentCatalogSpec> kInstrumentCatalogSpecs = {
             //     {"taper_mill", "Конические", "конические", "Коническая", "коническая"},
             // },
         },
+        {
+            {"cutter_type",
+             {
+                 "end_mill",
+                 "ball_end_mill",
+                 "corner_radius_end_mill",
+                 "face_mill",
+                 "slot_mill",
+                 "chamfer_mill",
+                 "taper_mill",
+             }},
+            {"tool_construction", {"solid", "indexable"}},
+            {"mounting_type", {"shank", "arbor", "shell_mill_arbor", "modular"}},
+            {"rotation_direction", {"right", "left", "neutral"}},
+        },
+    },
+    {
+        2,
+        "special_milling_tool_catalog",
+        "special_milling_tool_images",
+        "tool_id",
+        "special_milling_tool",
+        "public",
+        true,
+        {
+            {
+                2001,
+                "disc_mills_catalog",
+                {
+                    "barrel_radius_mm",
+                    "effective_radius_mm",
+                    "profile_height_mm",
+                    "contact_width_mm",
+                    "head_diameter_mm",
+                    "neck_diameter_mm",
+                    "neck_length_mm",
+                    "reach_length_mm",
+                    "undercut_depth_mm",
+                },
+                {"disc_mill", "Дисковые", "дисковые", "Дисковая", "дисковая"},
+            },
+            {
+                2002,
+                "barrel_mills_catalog",
+                {
+                    "arbor_hole_diameter_mm",
+                    "hub_diameter_mm",
+                    "head_diameter_mm",
+                    "neck_diameter_mm",
+                    "neck_length_mm",
+                    "reach_length_mm",
+                    "undercut_depth_mm",
+                    "cutting_width_mm",
+                },
+                {"barrel_mill", "Бочковые", "бочковые", "Бочковая", "бочковая"},
+            },
+            {
+                2003,
+                "mushroom_mills_catalog",
+                {
+                    "arbor_hole_diameter_mm",
+                    "hub_diameter_mm",
+                    "barrel_radius_mm",
+                    "effective_radius_mm",
+                    "profile_height_mm",
+                    "contact_width_mm",
+                },
+                {"mushroom_mill", "Грибковые", "грибковые", "Грибковая", "грибковая"},
+            },
+            {
+                2004,
+                "t_slot_mills_catalog",
+                {
+                    "arbor_hole_diameter_mm",
+                    "hub_diameter_mm",
+                    "barrel_radius_mm",
+                    "effective_radius_mm",
+                    "profile_height_mm",
+                    "contact_width_mm",
+                },
+                {"t_slot_mill", "t-slot", "Т-пазовые", "т-пазовые", "Т-пазовая", "т-пазовая"},
+            },
+            {
+                2005,
+                "woodruff_mills_catalog",
+                {
+                    "arbor_hole_diameter_mm",
+                    "hub_diameter_mm",
+                    "barrel_radius_mm",
+                    "effective_radius_mm",
+                    "profile_height_mm",
+                    "contact_width_mm",
+                },
+                {"woodruff_mill", "woodruff", "Шпоночные", "шпоночные", "Шпоночная", "шпоночная"},
+            },
+            {
+                2006,
+                "lollipop_mills_catalog",
+                {
+                    "arbor_hole_diameter_mm",
+                    "hub_diameter_mm",
+                    "barrel_radius_mm",
+                    "effective_radius_mm",
+                    "profile_height_mm",
+                    "contact_width_mm",
+                    "cutting_width_mm",
+                    "undercut_depth_mm",
+                },
+                {"lollipop_mill", "lollipop", "Леденцовые", "леденцовые", "Леденцовая", "леденцовая"},
+            },
+        },
+        {
+            {"cutter_type",
+             {
+                 "disc_mill",
+                 "barrel_mill",
+                 "mushroom_mill",
+                 "t_slot_mill",
+                 "woodruff_mill",
+                 "lollipop_mill",
+             }},
+            {"tool_construction", {"solid", "indexable"}},
+            {"mounting_type", {"shank", "arbor", "shell_mill_arbor", "modular"}},
+            {"rotation_direction", {"right", "left", "neutral"}},
+        },
+    },
+    {
+        7,
+        "drilling_tool_catalog",
+        "drilling_tool_images",
+        "tool_id",
+        "drilling_tool",
+        "public",
+        true,
+        {
+            {
+                3001,
+                "twist_drills_catalog",
+                {
+                    "pilot_diameter_mm",
+                    "pilot_length_mm",
+                    "countersink_angle_deg",
+                    "min_diameter_mm",
+                    "step_increment_mm",
+                    "step_count",
+                },
+                {"twist_drill", "twist", "Спиральные", "спиральные", "Спиральное", "спиральное"},
+            },
+            {
+                3002,
+                "spot_drills_catalog",
+                {
+                    "pilot_diameter_mm",
+                    "pilot_length_mm",
+                    "countersink_angle_deg",
+                    "min_diameter_mm",
+                    "step_increment_mm",
+                    "step_count",
+                },
+                {"spot_drill", "spotting_drill", "spot", "Засверловочные", "засверловочные", "Засверловочное", "засверловочное"},
+            },
+            {
+                3003,
+                "center_drills_catalog",
+                {
+                    "min_diameter_mm",
+                    "step_increment_mm",
+                    "step_count",
+                },
+                {"center_drill", "centre_drill", "center", "centre", "Центровочные", "центровочные", "Центровочное", "центровочное"},
+            },
+            {
+                3004,
+                "step_drills_catalog",
+                {
+                    "pilot_diameter_mm",
+                    "pilot_length_mm",
+                    "countersink_angle_deg",
+                },
+                {"step_drill", "step", "Ступенчатые", "ступенчатые", "Ступенчатое", "ступенчатое"},
+            },
+            {
+                3005,
+                "gun_drills_catalog",
+                {
+                    "pilot_diameter_mm",
+                    "pilot_length_mm",
+                    "countersink_angle_deg",
+                    "min_diameter_mm",
+                    "step_increment_mm",
+                    "step_count",
+                },
+                {"gun_drill", "gundrill", "gun", "Пушечные", "пушечные", "Пушечное", "пушечное", "Ружейные", "ружейные", "Ружейное", "ружейное"},
+            },
+        },
+        {
+            {"drill_type",
+             {
+                 "twist_drill",
+                 "spot_drill",
+                 "center_drill",
+                 "step_drill",
+                 "gun_drill",
+             }},
+            {"tool_construction", {"solid", "indexable"}},
+            {"mounting_type", {"shank", "arbor", "shell_mill_arbor", "modular"}},
+            {"rotation_direction", {"right", "left", "neutral"}},
+        },
+        "drill_type",
     },
 };
 
@@ -128,6 +367,11 @@ inline const InstrumentCatalogSpec *findInstrumentCatalogSpecByBaseTable(const s
     return nullptr;
 }
 
+inline const std::string &getInstrumentTypeColumn(const InstrumentCatalogSpec &spec)
+{
+    return spec.typeColumn.empty() ? kDefaultInstrumentTypeColumn : spec.typeColumn;
+}
+
 inline bool tryResolveInstrumentChildTableByTypeValue(const std::string &baseTable,
                                                       const std::string &typeValue,
                                                       std::string &outChildTable)
@@ -141,7 +385,7 @@ inline bool tryResolveInstrumentChildTableByTypeValue(const std::string &baseTab
     {
         for (const auto &binding : child.typeBindings)
         {
-            if (binding == typeValue)
+            if (normalizeInstrumentTypeBinding(binding) == normalizeInstrumentTypeBinding(typeValue))
             {
                 outChildTable = child.tableName;
                 return true;

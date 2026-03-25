@@ -1,5 +1,6 @@
 #include "Lan/RowAdd/RowWritePlanner.h"
 #include "Lan/RowAdd/DetailsCatalogPlanner.h"
+#include "Lan/RowAdd/RowValidationGuards.h"
 #include "Lan/RowAdd/TechProcessPlanner.h"
 #include "Lan/RowAdd/TechProcessVersionsPlanner.h"
 #include "Lan/allTableList.h"
@@ -9,68 +10,14 @@
 #include <drogon/drogon.h>
 #include <algorithm>
 #include <cctype>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace
 {
-std::string trimAscii(const std::string &s)
-{
-    size_t start = 0;
-    while (start < s.size() && std::isspace(static_cast<unsigned char>(s[start])))
-    {
-        ++start;
-    }
-    size_t end = s.size();
-    while (end > start && std::isspace(static_cast<unsigned char>(s[end - 1])))
-    {
-        --end;
-    }
-    return s.substr(start, end - start);
-}
-
-std::string toLowerAscii(std::string s)
-{
-    for (char &c : s)
-    {
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    }
-    return s;
-}
-
-bool isAsciiOnly(const std::string &s)
-{
-    for (unsigned char c : s)
-    {
-        if (c > 0x7F)
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
-std::string normalizeCutterType(const Json::Value &value)
-{
-    if (!value.isString())
-    {
-        return {};
-    }
-    std::string normalized = trimAscii(value.asString());
-    if (normalized.empty())
-    {
-        return normalized;
-    }
-    // Безопасно понижаем регистр только для ASCII-строк.
-    // UTF-8 кириллицу не трогаем, чтобы не ломать байтовую последовательность.
-    if (isAsciiOnly(normalized))
-    {
-        normalized = toLowerAscii(std::move(normalized));
-    }
-    return normalized;
-}
-
 bool hasExplicitChildTypeId(const Json::Value &fields)
 {
     if (!fields.isObject() || !fields.isMember(kChildTypeIdColumn))
@@ -124,32 +71,30 @@ struct SqlCommand
     std::vector<std::function<void(drogon::orm::internal::SqlBinder &)>> binders;
 };
 
-void bindJsonValue(drogon::orm::internal::SqlBinder &binder, const Json::Value &value)
+std::optional<ValidationError> validateTextFields(const Json::Value &fields,
+                                                  const std::unordered_set<std::string> &textColumns,
+                                                  const std::string &tableName)
 {
-    if (value.isNull())
+    for (const auto &name : fields.getMemberNames())
     {
-        binder << nullptr;
+        if (textColumns.find(name) == textColumns.end())
+        {
+            continue;
+        }
+        const auto issue = rowadd::validateTextValue(name, fields[name]);
+        if (!issue)
+        {
+            continue;
+        }
+
+        ValidationError err;
+        err.code = "bad_request";
+        err.message = issue->message;
+        err.details = issue->details;
+        err.details["table"] = tableName;
+        return err;
     }
-    else if (value.isBool())
-    {
-        binder << value.asBool();
-    }
-    else if (value.isInt() || value.isInt64() || value.isUInt() || value.isUInt64() || value.isDouble())
-    {
-        // Передаем числа как строки. PostgreSQL сам сконвертирует их в нужный тип 
-        // (int4, int8, numeric и т.д.) на стороне сервера. Это позволяет избежать 
-        // ошибок бинарного формата ("incorrect binary data format"), которые возникают 
-        // при несовпадении размера типа в C++ и в БД (например, int64_t vs INTEGER/int4).
-        binder << value.asString();
-    }
-    else if (value.isString())
-    {
-        binder << value.asString();
-    }
-    else
-    {
-        throw std::runtime_error("Invalid field value type: expected scalar");
-    }
+    return std::nullopt;
 }
 
 SqlCommand buildInsertCommand(const Json::Value &payload,
@@ -185,7 +130,7 @@ SqlCommand buildInsertCommand(const Json::Value &payload,
         }
         columns.push_back(name);
         Json::Value v = fields[name];
-        binders.push_back([v](drogon::orm::internal::SqlBinder &binder) { bindJsonValue(binder, v); });
+        binders.push_back([v](drogon::orm::internal::SqlBinder &binder) { rowadd::bindJsonValue(binder, v); });
     }
 
     SqlCommand cmd;
@@ -228,12 +173,14 @@ public:
     ImageSlotsPlanner(std::string tableName,
                       std::string imagesTableName,
                       std::string fkColumn,
-                      std::string schema)
+                      std::string schema,
+                      std::string typeColumn)
         : tableName_(std::move(tableName)),
           baseTable_(resolveBaseTable(tableName_)),
           imagesTableName_(std::move(imagesTableName)),
           fkColumn_(std::move(fkColumn)),
-          schema_(std::move(schema))
+          schema_(std::move(schema)),
+          typeColumn_(std::move(typeColumn))
     {
     }
 
@@ -301,6 +248,7 @@ public:
         }
 
         std::unordered_map<std::string, bool> allowedColumns;
+        std::unordered_set<std::string> textColumns;
         for (const auto &c : *colsPtr)
         {
             if (c.isObject() && c.isMember("name") && c["name"].isString())
@@ -308,6 +256,7 @@ public:
                 allowedColumns.emplace(c["name"].asString(), true);
             }
         }
+        textColumns = rowadd::collectTextColumns(*colsPtr);
         allowedColumns.emplace("id", true);
 
         auto validateObjectKeys = [&](const char *fieldName)
@@ -337,6 +286,17 @@ public:
 
         const Json::Value &fields = payload["fields"];
         const Json::Value &types = payload["types"];
+
+        if (const auto textErr = validateTextFields(fields, textColumns, payloadTable))
+        {
+            co_return textErr;
+        }
+
+        if (const auto enumErr = rowadd::validateInstrumentEnumFields(fields, payloadTable, baseTable_))
+        {
+            co_return enumErr;
+        }
+
         const auto fieldKeys = fields.getMemberNames();
         for (const auto &k : fieldKeys)
         {
@@ -446,11 +406,15 @@ public:
             }
             else if (payloadTable == baseTable_ && !hasExplicitChildTypeId(fields))
             {
-                // Для базовой таблицы автопроставляем child_type_id только по известному cutter_type.
-                // Неизвестный/пустой cutter_type оставляет запись "общей фрезой" (без child_type_id).
-                const std::string cutterType = normalizeCutterType(fields["cutter_type"]);
+                // Для базовой таблицы автопроставляем child_type_id только по известному
+                // значению spec-driven discriminator-поля (например cutter_type/drill_type).
+                // Неизвестное/пустое значение оставляет запись базовой family без child_type_id.
+                const std::string typeValue =
+                    fields.isMember(typeColumn_) && fields[typeColumn_].isString()
+                        ? fields[typeColumn_].asString()
+                        : std::string();
                 std::string childTable;
-                if (tryResolveInstrumentChildTableByTypeValue(baseTable_, cutterType, childTable))
+                if (tryResolveInstrumentChildTableByTypeValue(baseTable_, typeValue, childTable))
                 {
                     int tableId = 0;
                     if (tryGetTableIdByName(childTable, tableId))
@@ -668,6 +632,7 @@ private:
     std::string imagesTableName_;
     std::string fkColumn_;
     std::string schema_;
+    std::string typeColumn_;
 };
 } // namespace
 
@@ -708,7 +673,8 @@ std::shared_ptr<RowWritePlannerRegistry> createDefaultRowWritePlannerRegistry()
                                       spec.baseTable,
                                       spec.imagesTable,
                                       spec.imageFkColumn,
-                                      spec.schema));
+                                      spec.schema,
+                                      getInstrumentTypeColumn(spec)));
     }
     registry->registerPlanner("details_catalog",
                               std::make_shared<DetailsCatalogPlanner>(

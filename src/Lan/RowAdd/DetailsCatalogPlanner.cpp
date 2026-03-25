@@ -1,4 +1,5 @@
 #include "Lan/RowAdd/DetailsCatalogPlanner.h"
+#include "Lan/RowAdd/RowValidationGuards.h"
 
 #include "Lan/allTableList.h"
 #include "Loger/Logger.h"
@@ -12,6 +13,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace
@@ -72,30 +74,6 @@ void appendWarning(Json::Value &warnings, const std::string &code, const std::st
         item["details"] = details;
     }
     warnings.append(item);
-}
-
-void bindJsonValue(drogon::orm::internal::SqlBinder &binder, const Json::Value &value)
-{
-    if (value.isNull())
-    {
-        binder << nullptr;
-    }
-    else if (value.isBool())
-    {
-        binder << value.asBool();
-    }
-    else if (value.isInt() || value.isInt64() || value.isUInt() || value.isUInt64() || value.isDouble())
-    {
-        binder << value.asString();
-    }
-    else if (value.isString())
-    {
-        binder << value.asString();
-    }
-    else
-    {
-        throw std::runtime_error("Invalid field value type: expected scalar");
-    }
 }
 
 void appendDetailImageSlotPlan(RowWritePlan &plan,
@@ -300,6 +278,7 @@ drogon::Task<std::optional<ValidationError>> DetailsCatalogPlanner::validate(con
     }
 
     std::unordered_map<std::string, bool> allowedColumns;
+    const std::unordered_set<std::string> textColumns = rowadd::collectTextColumns(*colsPtr);
     for (const auto &c : *colsPtr)
     {
         if (c.isObject() && c.isMember("name") && c["name"].isString())
@@ -335,6 +314,23 @@ drogon::Task<std::optional<ValidationError>> DetailsCatalogPlanner::validate(con
 
     const Json::Value &fields = payload["fields"];
     const Json::Value &types = payload["types"];
+    for (const auto &k : fields.getMemberNames())
+    {
+        if (textColumns.find(k) == textColumns.end())
+        {
+            continue;
+        }
+        const auto issue = rowadd::validateTextValue(k, fields[k]);
+        if (!issue)
+        {
+            continue;
+        }
+        err.code = "bad_request";
+        err.message = issue->message;
+        err.details = issue->details;
+        err.details["table"] = payloadTable;
+        co_return err;
+    }
     for (const auto &k : fields.getMemberNames())
     {
         if (k == "id")
@@ -457,7 +453,7 @@ drogon::Task<int64_t> DetailsCatalogPlanner::insertBaseRow(const RowController::
         }
         columns.push_back(name);
         Json::Value v = fields[name];
-        binders.push_back([v](drogon::orm::internal::SqlBinder &binder) { bindJsonValue(binder, v); });
+        binders.push_back([v](drogon::orm::internal::SqlBinder &binder) { rowadd::bindJsonValue(binder, v); });
     }
 
     std::string sql;

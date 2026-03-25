@@ -1,7 +1,9 @@
 #include "Lan/RowAdd/TechProcessPlanner.h"
+#include "Lan/RowAdd/RowValidationGuards.h"
 
 #include "Lan/allTableList.h"
 #include "Loger/Logger.h"
+#include "TableInfoCache.h"
 
 #include <drogon/drogon.h>
 
@@ -10,6 +12,7 @@
 #include <set>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace
@@ -72,29 +75,6 @@ void appendWarning(Json::Value &warnings, const std::string &code, const std::st
     warnings.append(item);
 }
 
-void bindJsonValue(drogon::orm::internal::SqlBinder &binder, const Json::Value &value)
-{
-    if (value.isNull())
-    {
-        binder << nullptr;
-    }
-    else if (value.isBool())
-    {
-        binder << value.asBool();
-    }
-    else if (value.isInt() || value.isInt64() || value.isUInt() || value.isUInt64() || value.isDouble())
-    {
-        binder << value.asString();
-    }
-    else if (value.isString())
-    {
-        binder << value.asString();
-    }
-    else
-    {
-        throw std::runtime_error("Invalid field value type: expected scalar");
-    }
-}
 } // namespace
 
 TechProcessPlanner::TechProcessPlanner(std::string tableName, std::string schema)
@@ -164,6 +144,37 @@ drogon::Task<std::optional<ValidationError>> TechProcessPlanner::validate(const 
 
     const Json::Value &fields = payload["fields"];
     const Json::Value &types = payload["types"];
+
+    auto cache = drogon::app().getPlugin<TableInfoCache>();
+    if (!cache)
+    {
+        LOG_ERROR("TechProcessPlanner: TableInfoCache is not initialized");
+        throw std::runtime_error("TableInfoCache is not initialized");
+    }
+    auto colsPtr = co_await cache->getColumns(payloadTable);
+    if (!colsPtr || !colsPtr->isArray())
+    {
+        LOG_ERROR("TechProcessPlanner: TableInfoCache returned invalid columns");
+        throw std::runtime_error("TableInfoCache returned invalid columns");
+    }
+    const std::unordered_set<std::string> textColumns = rowadd::collectTextColumns(*colsPtr);
+    for (const auto &fieldName : fields.getMemberNames())
+    {
+        if (textColumns.find(fieldName) == textColumns.end())
+        {
+            continue;
+        }
+        const auto issue = rowadd::validateTextValue(fieldName, fields[fieldName]);
+        if (!issue)
+        {
+            continue;
+        }
+        err.code = "bad_request";
+        err.message = issue->message;
+        err.details = issue->details;
+        err.details["table"] = payloadTable;
+        co_return err;
+    }
 
     for (const auto &key : fields.getMemberNames())
     {
@@ -250,7 +261,7 @@ drogon::Task<int64_t> TechProcessPlanner::insertBaseRow(const RowController::Par
 
         columns.push_back(name);
         const Json::Value v = fields[name];
-        binders.push_back([v](drogon::orm::internal::SqlBinder &binder) { bindJsonValue(binder, v); });
+        binders.push_back([v](drogon::orm::internal::SqlBinder &binder) { rowadd::bindJsonValue(binder, v); });
     }
 
     std::string sql;
