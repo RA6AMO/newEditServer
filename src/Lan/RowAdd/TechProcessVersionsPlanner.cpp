@@ -15,6 +15,15 @@
 
 namespace
 {
+ValidationError makeBadRequestError(std::string message)
+{
+    LOG_ERROR("TechProcessVersionsPlanner validation failed: " + message);
+    ValidationError err;
+    err.code = "bad_request";
+    err.message = std::move(message);
+    return err;
+}
+
 bool isSafeIdentifier(const std::string &name)
 {
     if (name.empty())
@@ -70,6 +79,46 @@ bool isPositiveVersionNumber(const Json::Value &value)
     }
     return false;
 }
+
+bool looksLikeUuid(const std::string &value)
+{
+    if (value.size() != 36)
+    {
+        return false;
+    }
+    for (size_t i = 0; i < value.size(); ++i)
+    {
+        const char c = value[i];
+        if (i == 8 || i == 13 || i == 18 || i == 23)
+        {
+            if (c != '-')
+            {
+                return false;
+            }
+            continue;
+        }
+        if (!std::isxdigit(static_cast<unsigned char>(c)))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+void appendWarning(Json::Value &warnings,
+                   const std::string &code,
+                   const std::string &message,
+                   const Json::Value &details = Json::nullValue)
+{
+    Json::Value item(Json::objectValue);
+    item["code"] = code;
+    item["message"] = message;
+    if (!details.isNull())
+    {
+        item["details"] = details;
+    }
+    warnings.append(item);
+}
 } // namespace
 
 TechProcessVersionsPlanner::TechProcessVersionsPlanner(std::string tableName, std::string schema)
@@ -85,38 +134,28 @@ drogon::Task<std::optional<ValidationError>> TechProcessVersionsPlanner::validat
     const Json::Value &payload = parsed.payload;
     if (!payload.isObject() || !payload.isMember("table") || !payload["table"].isString())
     {
-        err.code = "bad_request";
-        err.message = "Invalid payload: missing table";
-        co_return err;
+        co_return makeBadRequestError("Invalid payload: missing table");
     }
 
     const std::string payloadTable = payload["table"].asString();
     const std::string payloadBaseTable = resolveBaseTable(payloadTable);
     if (payloadBaseTable != baseTable_)
     {
-        err.code = "bad_request";
-        err.message = "Invalid payload: unexpected table";
-        co_return err;
+        co_return makeBadRequestError("Invalid payload: unexpected table");
     }
 
     if (!parsed.attachments.empty())
     {
-        err.code = "bad_request";
-        err.message = "Invalid payload: attachments are not supported for this table";
-        co_return err;
+        co_return makeBadRequestError("Invalid payload: attachments are not supported for this table");
     }
 
     if (!payload.isMember("fields") || !payload["fields"].isObject())
     {
-        err.code = "bad_request";
-        err.message = "Invalid payload: fields must be object";
-        co_return err;
+        co_return makeBadRequestError("Invalid payload: fields must be object");
     }
     if (!payload.isMember("types") || !payload["types"].isObject())
     {
-        err.code = "bad_request";
-        err.message = "Invalid payload: types must be object";
-        co_return err;
+        co_return makeBadRequestError("Invalid payload: types must be object");
     }
 
     static const std::set<std::string> kWritableFields = {
@@ -170,6 +209,7 @@ drogon::Task<std::optional<ValidationError>> TechProcessVersionsPlanner::validat
         err.message = issue->message;
         err.details = issue->details;
         err.details["table"] = payloadTable;
+        LOG_ERROR("TechProcessVersionsPlanner validation failed: " + err.message);
         co_return err;
     }
 
@@ -178,9 +218,7 @@ drogon::Task<std::optional<ValidationError>> TechProcessVersionsPlanner::validat
         if (kWritableFields.find(key) == kWritableFields.end() &&
             kIgnoredFields.find(key) == kIgnoredFields.end())
         {
-            err.code = "bad_request";
-            err.message = "Invalid payload: unknown or forbidden field: " + key;
-            co_return err;
+            co_return makeBadRequestError("Invalid payload: unknown or forbidden field: " + key);
         }
     }
     for (const auto &key : types.getMemberNames())
@@ -188,45 +226,33 @@ drogon::Task<std::optional<ValidationError>> TechProcessVersionsPlanner::validat
         if (kWritableFields.find(key) == kWritableFields.end() &&
             kIgnoredFields.find(key) == kIgnoredFields.end())
         {
-            err.code = "bad_request";
-            err.message = "Invalid payload: unknown or forbidden type key: " + key;
-            co_return err;
+            co_return makeBadRequestError("Invalid payload: unknown or forbidden type key: " + key);
         }
     }
 
     if (!fields.isMember("techc_process_id") || fields["techc_process_id"].isNull())
     {
-        err.code = "bad_request";
-        err.message = "Invalid payload: techc_process_id is required";
-        co_return err;
+        co_return makeBadRequestError("Invalid payload: techc_process_id is required");
     }
     if (!fields.isMember("versionname_num") || fields["versionname_num"].isNull())
     {
-        err.code = "bad_request";
-        err.message = "Invalid payload: versionname_num is required";
-        co_return err;
+        co_return makeBadRequestError("Invalid payload: versionname_num is required");
     }
     if (!fields.isMember("revision") || fields["revision"].isNull() ||
         (fields["revision"].isString() && fields["revision"].asString().empty()))
     {
-        err.code = "bad_request";
-        err.message = "Invalid payload: revision is required";
-        co_return err;
+        co_return makeBadRequestError("Invalid payload: revision is required");
     }
     if (!isPositiveVersionNumber(fields["versionname_num"]))
     {
-        err.code = "bad_request";
-        err.message = "Invalid payload: versionname_num must be positive integer";
-        co_return err;
+        co_return makeBadRequestError("Invalid payload: versionname_num must be positive integer");
     }
 
     for (const auto &key : fields.getMemberNames())
     {
         if (!types.isMember(key))
         {
-            err.code = "bad_request";
-            err.message = "Invalid payload: types missing key for field: " + key;
-            co_return err;
+            co_return makeBadRequestError("Invalid payload: types missing key for field: " + key);
         }
     }
 
@@ -242,16 +268,13 @@ drogon::Task<std::optional<ValidationError>> TechProcessVersionsPlanner::validat
             const auto rows = co_await drogon::orm::internal::SqlAwaiter(std::move(binder));
             if (rows.empty() || !rows[0]["is_valid"].as<bool>())
             {
-                err.code = "bad_request";
-                err.message = "Invalid payload: effective_to must be greater than effective_from";
-                co_return err;
+                co_return makeBadRequestError("Invalid payload: effective_to must be greater than effective_from");
             }
         }
-        catch (const std::exception &)
+        catch (const std::exception &e)
         {
-            err.code = "bad_request";
-            err.message = "Invalid payload: effective_from/effective_to must be valid timestamptz";
-            co_return err;
+            LOG_ERROR("TechProcessVersionsPlanner date validation exception: " + std::string(e.what()));
+            co_return makeBadRequestError("Invalid payload: effective_from/effective_to must be valid timestamptz");
         }
     }
 
@@ -344,6 +367,136 @@ RowWritePlan TechProcessVersionsPlanner::buildWritePlan(
     const MinioClient::Config &) const
 {
     RowWritePlan plan;
-    (void)parsed;
+
+    const Json::Value &payload = parsed.payload;
+    const Json::Value &types = payload.isMember("types") ? payload["types"] : Json::Value(Json::objectValue);
+    const Json::Value &meta = payload.isMember("meta") ? payload["meta"] : Json::Value(Json::objectValue);
+
+    Json::Value normalizedByDbName(Json::objectValue);
+    Json::Value staticWarnings(Json::arrayValue);
+
+    if (meta.isObject() && meta.isMember("techProcessFilesCorrelations"))
+    {
+        const Json::Value &corrObj = meta["techProcessFilesCorrelations"];
+        if (!corrObj.isObject())
+        {
+            appendWarning(staticWarnings,
+                          "tech_process_files_meta_invalid",
+                          "techProcessFilesCorrelations ignored: expected object");
+        }
+        else
+        {
+            for (const auto &dbName : corrObj.getMemberNames())
+            {
+                const Json::Value &corrValue = corrObj[dbName];
+                if (!isSafeIdentifier(dbName))
+                {
+                    Json::Value details(Json::objectValue);
+                    details["dbName"] = dbName;
+                    appendWarning(staticWarnings,
+                                  "tech_process_files_meta_invalid",
+                                  "techProcessFiles correlation ignored: invalid dbName",
+                                  details);
+                    continue;
+                }
+                if (!corrValue.isString())
+                {
+                    Json::Value details(Json::objectValue);
+                    details["dbName"] = dbName;
+                    appendWarning(staticWarnings,
+                                  "tech_process_files_meta_invalid",
+                                  "techProcessFiles correlation ignored: correlationId must be string",
+                                  details);
+                    continue;
+                }
+
+                const std::string correlationId = corrValue.asString();
+                if (correlationId.empty() || !looksLikeUuid(correlationId))
+                {
+                    Json::Value details(Json::objectValue);
+                    details["dbName"] = dbName;
+                    details["correlationId"] = correlationId;
+                    appendWarning(staticWarnings,
+                                  "tech_process_files_meta_invalid",
+                                  "techProcessFiles correlation ignored: invalid UUID format",
+                                  details);
+                    continue;
+                }
+                normalizedByDbName[dbName]["correlationId"] = correlationId;
+            }
+        }
+    }
+
+    if (meta.isObject() && meta.isMember("techProcessFilesCorrelationId"))
+    {
+        const Json::Value &singleCorr = meta["techProcessFilesCorrelationId"];
+        if (singleCorr.isString())
+        {
+            const std::string correlationId = singleCorr.asString();
+            if (!correlationId.empty() && looksLikeUuid(correlationId) && normalizedByDbName.empty())
+            {
+                std::string inferredDbName;
+                for (const auto &dbName : types.getMemberNames())
+                {
+                    if (types[dbName].isString() && types[dbName].asString() == "File")
+                    {
+                        if (!inferredDbName.empty())
+                        {
+                            inferredDbName.clear();
+                            break;
+                        }
+                        inferredDbName = dbName;
+                    }
+                }
+                if (!inferredDbName.empty())
+                {
+                    normalizedByDbName[inferredDbName]["correlationId"] = correlationId;
+                }
+                else
+                {
+                    Json::Value details(Json::objectValue);
+                    details["correlationId"] = correlationId;
+                    appendWarning(staticWarnings,
+                                  "tech_process_files_meta_ignored",
+                                  "techProcessFiles correlation ignored: unable to infer file dbName",
+                                  details);
+                }
+            }
+        }
+    }
+
+    DbOp runtimeMetaOp;
+    runtimeMetaOp.debugName = "collect_tech_process_files_handshake";
+    runtimeMetaOp.exec = [normalizedByDbName, staticWarnings](const std::shared_ptr<drogon::orm::Transaction> &,
+                                                               Json::Value &runtimeExtra) -> drogon::Task<void> {
+        if (!runtimeExtra.isObject())
+        {
+            runtimeExtra = Json::Value(Json::objectValue);
+        }
+        if (normalizedByDbName.isObject() && !normalizedByDbName.empty())
+        {
+            runtimeExtra["techProcessFilesByDbName"] = normalizedByDbName;
+            Json::Value map(Json::objectValue);
+            for (const auto &dbName : normalizedByDbName.getMemberNames())
+            {
+                map[dbName] = normalizedByDbName[dbName]["correlationId"];
+            }
+            runtimeExtra["techProcessFilesCorrelations"] = map;
+            if (map.size() == 1)
+            {
+                runtimeExtra["techProcessFilesCorrelationId"] = map[map.getMemberNames().front()];
+            }
+        }
+        if (staticWarnings.isArray() && !staticWarnings.empty())
+        {
+            for (const auto &warning : staticWarnings)
+            {
+                runtimeExtra["warnings"].append(warning);
+            }
+        }
+        co_return;
+    };
+    plan.preUploadDbOps.push_back(std::move(runtimeMetaOp));
+
     return plan;
 }

@@ -4,6 +4,7 @@
 #include <drogon/utils/Utilities.h>
 
 #include "Storage/MinioPlugin.h"
+#include "Helpers/RequestJsonLogger.h"
 #include "Loger/Logger.h"
 
 #include <algorithm>
@@ -148,7 +149,13 @@ drogon::Task<WriteResult> RowWriteService::write(const RowController::ParsedRequ
         throw RowWriteError("internal", "MinioPlugin is not initialized", drogon::k500InternalServerError);
     }
     MinioClient &minioClient = minioPlugin->client();
-
+/*
+    RequestJsonLogger requestLogger;
+    if (!requestLogger.log(parsed))
+    {
+        Logger::instance().warning("RowWriteService: request JSON logging skipped/failed before insertBaseRow");
+    }
+*/
     // Вставка базовой строки — делегируется planner-у.
     const int64_t rowId = co_await planner->insertBaseRow(parsed, trans);
 

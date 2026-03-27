@@ -51,6 +51,7 @@ drogon::Task<drogon::HttpResponsePtr> RowController::addRow(drogon::HttpRequestP
             const auto httpCode = TokenValidator::toHttpCode(tokenStatus);
             const std::string msg = TokenValidator::toError(tokenStatus);
             const std::string code = (httpCode == k401Unauthorized) ? "unauthorized" : "internal";
+            Logger::instance().error("addRow token validation failed: " + msg);
             co_return makeJsonResponse(makeErrorObj(code, msg), httpCode);
         }
 
@@ -69,6 +70,7 @@ drogon::Task<drogon::HttpResponsePtr> RowController::addRow(drogon::HttpRequestP
         // 3) Минимальная проверка payload: он должен быть JSON-объектом
         if (!parsed.payload.isObject())
         {
+            Logger::instance().error("addRow validation failed: payload is not JSON object");
             co_return makeErrorResponse("bad_request", "Invalid payload: expected JSON object", k400BadRequest);
         }
 
