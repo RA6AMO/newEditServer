@@ -159,6 +159,26 @@
             "batch_size": 100,
             "use_advisory_lock": true,
             "advisory_lock_key": 739010
+          },
+          {
+            "table": "turning_holder_catalog",
+            "retention_days": 0,
+            "retention_hours": 0,
+            "retention_minutes": 0,
+            "retention_seconds": 3,
+            "batch_size": 100,
+            "use_advisory_lock": true,
+            "advisory_lock_key": 739011
+          },
+          {
+            "table": "turning_insert_catalog",
+            "retention_days": 0,
+            "retention_hours": 0,
+            "retention_minutes": 0,
+            "retention_seconds": 3,
+            "batch_size": 100,
+            "use_advisory_lock": true,
+            "advisory_lock_key": 739012
           }
         ]
       }
