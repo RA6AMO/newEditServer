@@ -179,6 +179,16 @@
             "batch_size": 100,
             "use_advisory_lock": true,
             "advisory_lock_key": 739012
+          },
+          {
+            "table": "thread_milling_tool_catalog",
+            "retention_days": 0,
+            "retention_hours": 0,
+            "retention_minutes": 0,
+            "retention_seconds": 3,
+            "batch_size": 100,
+            "use_advisory_lock": true,
+            "advisory_lock_key": 739013
           }
         ]
       }
