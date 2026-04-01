@@ -51,6 +51,9 @@ CREATE TABLE IF NOT EXISTS public.turning_holder_catalog (
     -- Складской учет и заметки
     qty_on_stock INTEGER NULL,
     qty_in_use INTEGER NULL,
+    -- compatible_insert_total_count: количество совместимых не удаленных пластин
+    -- (поддерживается триггером из миграции таблицы сопоставлений)
+    compatible_insert_total_count BIGINT NULL DEFAULT 0,
     notes TEXT NULL,
 
     -- image_main: ID изображения (строки) в public.turning_holder_images, связанного со слотом 'image_main'
@@ -64,6 +67,8 @@ CREATE TABLE IF NOT EXISTS public.turning_holder_catalog (
       CHECK (qty_on_stock IS NULL OR qty_on_stock >= 0),
     CONSTRAINT turning_holder_catalog_qty_in_use_nonnegative_chk
       CHECK (qty_in_use IS NULL OR qty_in_use >= 0),
+    CONSTRAINT turning_holder_catalog_compatible_insert_total_count_nonnegative_chk
+      CHECK (compatible_insert_total_count IS NULL OR compatible_insert_total_count >= 0),
     CONSTRAINT turning_holder_catalog_overall_length_positive_chk
       CHECK (overall_length_mm IS NULL OR overall_length_mm > 0),
     CONSTRAINT turning_holder_catalog_overhang_length_positive_chk

@@ -57,6 +57,9 @@ CREATE TABLE IF NOT EXISTS public.thread_mill_insert_catalog (
     -- Складской учет и заметки
     qty_on_stock INTEGER NULL,
     qty_in_use INTEGER NULL,
+    -- compatible_tool_total_count: количество совместимых не удаленных инструментов
+    -- (поддерживается триггером из миграции таблицы сопоставлений)
+    compatible_tool_total_count BIGINT NULL DEFAULT 0,
     notes TEXT NULL,
 
     -- image_main: ID изображения в public.thread_mill_insert_images, слот 'image_main'
@@ -73,6 +76,8 @@ CREATE TABLE IF NOT EXISTS public.thread_mill_insert_catalog (
       CHECK (qty_on_stock IS NULL OR qty_on_stock >= 0),
     CONSTRAINT thread_mill_insert_catalog_qty_in_use_nonnegative_chk
       CHECK (qty_in_use IS NULL OR qty_in_use >= 0),
+    CONSTRAINT thread_mill_insert_catalog_compatible_tool_total_count_nonnegative_chk
+      CHECK (compatible_tool_total_count IS NULL OR compatible_tool_total_count >= 0),
     CONSTRAINT thread_mill_insert_catalog_inscribed_circle_positive_chk
       CHECK (inscribed_circle_mm IS NULL OR inscribed_circle_mm > 0),
     CONSTRAINT thread_mill_insert_catalog_insert_thickness_positive_chk

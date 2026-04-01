@@ -59,6 +59,10 @@ CREATE TABLE IF NOT EXISTS public.milling_tool_catalog (
     -- qty_in_use: количество в пользовании/в работе, шт.
     qty_in_use INTEGER NULL,
 
+    -- compatible_insert_total_count: количество совместимых не удаленных пластин
+    -- (поддерживается триггером из миграции таблицы сопоставлений)
+    compatible_insert_total_count BIGINT NULL DEFAULT 0,
+
     -- notes: комментарий/примечания
     notes TEXT NULL,
 
@@ -86,6 +90,8 @@ CREATE TABLE IF NOT EXISTS public.milling_tool_catalog (
       CHECK (qty_on_stock IS NULL OR qty_on_stock >= 0),
     CONSTRAINT milling_tool_catalog_qty_in_use_nonnegative_chk
       CHECK (qty_in_use IS NULL OR qty_in_use >= 0),
+    CONSTRAINT milling_tool_catalog_compatible_insert_total_count_nonnegative_chk
+      CHECK (compatible_insert_total_count IS NULL OR compatible_insert_total_count >= 0),
     CONSTRAINT milling_tool_catalog_global_id_uniq UNIQUE (global_id),
     CONSTRAINT milling_tool_catalog_global_id_fk
       FOREIGN KEY (global_id)

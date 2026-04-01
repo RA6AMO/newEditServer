@@ -803,6 +803,42 @@ inline const std::vector<InstrumentCatalogSpec> kInstrumentCatalogSpecs = {
         },
         "insert_type",
     },
+    {
+        17,
+        "drilling_insert_catalog",
+        "drilling_insert_images",
+        "tool_id",
+        "drilling_insert",
+        "public",
+        true,
+        {},
+        {
+            {"insert_type",
+             {
+                 "drilling_insert",
+                 "drill_insert",
+                 "indexable_drill_insert",
+                 "indexable_drill",
+                 "Drilling Inserts",
+                 "drilling inserts",
+                 "Drilling Insert",
+                 "drilling insert",
+                 "Пластины для свёрл",
+                 "пластины для свёрл",
+                 "Пластины для сверл",
+                 "пластины для сверл",
+                 "Пластина для сверла",
+                 "пластина для сверла",
+                 "Сверловые пластины",
+                 "сверловые пластины",
+                 "Сверловая пластина",
+                 "сверловая пластина",
+             }},
+            {"application_group", {"P", "M", "K", "N", "S", "H", "p", "m", "k", "n", "s", "h"}},
+            {"rotation_direction", {"right", "left", "neutral"}},
+        },
+        "insert_type",
+    },
 };
 
 inline const int kDefaultTableId =
@@ -863,6 +899,7 @@ inline std::unordered_map<int, std::string> buildTableNames()
     out.emplace(4, "blueprint_details");
     out.emplace(5, "tech_process_catalog");
     out.emplace(6, "tech_process_versions");
+    out.emplace(18, "tool_insert_compatibility_catalog");
     return out;
 }
 
@@ -904,6 +941,7 @@ inline std::unordered_set<std::string> buildSoftDeleteTables()
     out.emplace("blueprint_details");
     out.emplace("tech_process_catalog");
     out.emplace("tech_process_versions");
+    out.emplace("tool_insert_compatibility_catalog");
     return out;
 }
 

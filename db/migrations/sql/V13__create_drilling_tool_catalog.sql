@@ -46,6 +46,9 @@ CREATE TABLE IF NOT EXISTS public.drilling_tool_catalog (
     -- Складской учет и заметки
     qty_on_stock INTEGER NULL,
     qty_in_use INTEGER NULL,
+    -- compatible_insert_total_count: количество совместимых не удаленных пластин
+    -- (поддерживается триггером из миграции таблицы сопоставлений)
+    compatible_insert_total_count BIGINT NULL DEFAULT 0,
     notes TEXT NULL,
 
     -- image_main: ID изображения (строки) в public.drilling_tool_images, связанного со слотом 'image_main'
@@ -64,6 +67,8 @@ CREATE TABLE IF NOT EXISTS public.drilling_tool_catalog (
       CHECK (qty_on_stock IS NULL OR qty_on_stock >= 0),
     CONSTRAINT drilling_tool_catalog_qty_in_use_nonnegative_chk
       CHECK (qty_in_use IS NULL OR qty_in_use >= 0),
+    CONSTRAINT drilling_tool_catalog_compatible_insert_total_count_nonnegative_chk
+      CHECK (compatible_insert_total_count IS NULL OR compatible_insert_total_count >= 0),
     CONSTRAINT drilling_tool_catalog_flute_count_positive_chk
       CHECK (flute_count IS NULL OR flute_count > 0),
     CONSTRAINT drilling_tool_catalog_step_count_positive_chk
