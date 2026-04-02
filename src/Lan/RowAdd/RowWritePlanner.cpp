@@ -1,15 +1,19 @@
 #include "Lan/RowAdd/RowWritePlanner.h"
 #include "Lan/RowAdd/DetailsCatalogPlanner.h"
 #include "Lan/RowAdd/RowValidationGuards.h"
+#include "Lan/RowAdd/RowWriteService.h"
 #include "Lan/RowAdd/TechProcessPlanner.h"
 #include "Lan/RowAdd/TechProcessVersionsPlanner.h"
+#include "Lan/ToolInsertCompatibilitySupport.h"
 #include "Lan/allTableList.h"
 #include "Loger/Logger.h"
 #include "TableInfoCache.h"
 
 #include <drogon/drogon.h>
+#include <drogon/orm/Exception.h>
 #include <algorithm>
 #include <cctype>
+#include <limits>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -634,6 +638,374 @@ private:
     std::string schema_;
     std::string typeColumn_;
 };
+
+class ToolInsertCompatibilityPlanner : public ITableRowWritePlanner
+{
+public:
+    ToolInsertCompatibilityPlanner(std::string tableName, std::string schema)
+        : tableName_(std::move(tableName)),
+          baseTable_(resolveBaseTable(tableName_)),
+          schema_(std::move(schema))
+    {
+    }
+
+    drogon::Task<std::optional<ValidationError>> validate(const RowController::ParsedRequest &parsed) const override
+    {
+        const Json::Value &payload = parsed.payload;
+        if (!payload.isObject() || !payload.isMember("table") || !payload["table"].isString())
+        {
+            co_return toolinsertcompat::makeBadRequestError("Invalid payload: missing table");
+        }
+
+        const std::string payloadTable = payload["table"].asString();
+        const std::string payloadBaseTable = resolveBaseTable(payloadTable);
+        if (payloadBaseTable != baseTable_)
+        {
+            co_return toolinsertcompat::makeBadRequestError("Invalid payload: unexpected table");
+        }
+
+        if (!parsed.attachments.empty())
+        {
+            co_return toolinsertcompat::makeBadRequestError(
+                "Invalid payload: attachments are not supported for this table");
+        }
+
+        if (!payload.isMember("fields") || !payload["fields"].isObject())
+        {
+            co_return toolinsertcompat::makeBadRequestError("Invalid payload: fields must be object");
+        }
+        if (!payload.isMember("types") || !payload["types"].isObject())
+        {
+            co_return toolinsertcompat::makeBadRequestError("Invalid payload: types must be object");
+        }
+
+        const Json::Value &fields = payload["fields"];
+        const Json::Value &types = payload["types"];
+
+        auto cache = drogon::app().getPlugin<TableInfoCache>();
+        if (!cache)
+        {
+            LOG_ERROR("ToolInsertCompatibilityPlanner: TableInfoCache is not initialized");
+            throw std::runtime_error("TableInfoCache is not initialized");
+        }
+        auto colsPtr = co_await cache->getColumns(payloadTable);
+        if (!colsPtr || !colsPtr->isArray())
+        {
+            LOG_ERROR("ToolInsertCompatibilityPlanner: TableInfoCache returned invalid columns");
+            throw std::runtime_error("TableInfoCache returned invalid columns");
+        }
+        if (auto err = toolinsertcompat::validateTextFields(fields, *colsPtr, payloadTable))
+        {
+            co_return err;
+        }
+
+        for (const auto &key : fields.getMemberNames())
+        {
+            if (toolinsertcompat::isServerManagedField(key))
+            {
+                continue;
+            }
+            if (!toolinsertcompat::isWritableField(key))
+            {
+                Json::Value details(Json::objectValue);
+                details["field"] = key;
+                co_return toolinsertcompat::makeBadRequestError(
+                    "Invalid payload: unknown or forbidden field: " + key,
+                    std::move(details));
+            }
+            if (!toolinsertcompat::isScalarOrNull(fields[key]))
+            {
+                Json::Value details(Json::objectValue);
+                details["field"] = key;
+                co_return toolinsertcompat::makeBadRequestError(
+                    "Invalid payload: field value must be scalar or null",
+                    std::move(details));
+            }
+            if (!types.isMember(key) || !types[key].isString())
+            {
+                Json::Value details(Json::objectValue);
+                details["field"] = key;
+                co_return toolinsertcompat::makeBadRequestError(
+                    "Invalid payload: types missing string key for field: " + key,
+                    std::move(details));
+            }
+        }
+
+        for (const auto &key : types.getMemberNames())
+        {
+            if (toolinsertcompat::isServerManagedField(key))
+            {
+                continue;
+            }
+            if (!toolinsertcompat::isWritableField(key))
+            {
+                Json::Value details(Json::objectValue);
+                details["field"] = key;
+                co_return toolinsertcompat::makeBadRequestError(
+                    "Invalid payload: unknown or forbidden type key: " + key,
+                    std::move(details));
+            }
+            if (!types[key].isString())
+            {
+                Json::Value details(Json::objectValue);
+                details["field"] = key;
+                co_return toolinsertcompat::makeBadRequestError(
+                    "Invalid payload: type value must be string",
+                    std::move(details));
+            }
+        }
+
+        if (!fields.isMember("tool_global_id") || fields["tool_global_id"].isNull())
+        {
+            co_return toolinsertcompat::makeBadRequestError("Invalid payload: tool_global_id is required");
+        }
+        if (!fields.isMember("insert_global_id") || fields["insert_global_id"].isNull())
+        {
+            co_return toolinsertcompat::makeBadRequestError("Invalid payload: insert_global_id is required");
+        }
+
+        int64_t toolGlobalId = 0;
+        if (!toolinsertcompat::parsePositiveInt64(fields["tool_global_id"], toolGlobalId))
+        {
+            Json::Value details(Json::objectValue);
+            details["field"] = "tool_global_id";
+            co_return toolinsertcompat::makeBadRequestError(
+                "Invalid payload: tool_global_id must be a positive integer",
+                std::move(details));
+        }
+
+        int64_t insertGlobalId = 0;
+        if (!toolinsertcompat::parsePositiveInt64(fields["insert_global_id"], insertGlobalId))
+        {
+            Json::Value details(Json::objectValue);
+            details["field"] = "insert_global_id";
+            co_return toolinsertcompat::makeBadRequestError(
+                "Invalid payload: insert_global_id must be a positive integer",
+                std::move(details));
+        }
+
+        std::optional<std::string> insertRole;
+        if (fields.isMember("insert_role"))
+        {
+            const Json::Value &value = fields["insert_role"];
+            if (value.isNull() || !value.isString())
+            {
+                Json::Value details(Json::objectValue);
+                details["field"] = "insert_role";
+                co_return toolinsertcompat::makeBadRequestError(
+                    "Invalid payload: insert_role must be one of supported values",
+                    std::move(details));
+            }
+            const auto normalizedInsertRole = toolinsertcompat::normalizeInsertRole(value.asString());
+            if (!normalizedInsertRole)
+            {
+                Json::Value details(Json::objectValue);
+                details["field"] = "insert_role";
+                co_return toolinsertcompat::makeBadRequestError(
+                    "Invalid payload: insert_role must be one of supported values",
+                    std::move(details));
+            }
+            insertRole = *normalizedInsertRole;
+        }
+
+        std::optional<std::string> seatCode;
+        if (fields.isMember("seat_code"))
+        {
+            const Json::Value &value = fields["seat_code"];
+            if (!value.isNull() && !value.isString())
+            {
+                Json::Value details(Json::objectValue);
+                details["field"] = "seat_code";
+                co_return toolinsertcompat::makeBadRequestError(
+                    "Invalid payload: seat_code must be string or null",
+                    std::move(details));
+            }
+            if (value.isString())
+            {
+                seatCode = value.asString();
+            }
+        }
+
+        if (fields.isMember("positions_count") && !fields["positions_count"].isNull())
+        {
+            int64_t positionsCount = 0;
+            if (!toolinsertcompat::parsePositiveInt64(fields["positions_count"], positionsCount) ||
+                positionsCount > std::numeric_limits<int>::max())
+            {
+                Json::Value details(Json::objectValue);
+                details["field"] = "positions_count";
+                co_return toolinsertcompat::makeBadRequestError(
+                    "Invalid payload: positions_count must be a positive integer",
+                    std::move(details));
+            }
+        }
+
+        if (fields.isMember("is_preferred") &&
+            (fields["is_preferred"].isNull() || !fields["is_preferred"].isBool()))
+        {
+            Json::Value details(Json::objectValue);
+            details["field"] = "is_preferred";
+            co_return toolinsertcompat::makeBadRequestError(
+                "Invalid payload: is_preferred must be boolean",
+                std::move(details));
+        }
+
+        for (const auto *fieldName : {"compatibility_source", "notes"})
+        {
+            if (!fields.isMember(fieldName))
+            {
+                continue;
+            }
+            const Json::Value &value = fields[fieldName];
+            if (!value.isNull() && !value.isString())
+            {
+                Json::Value details(Json::objectValue);
+                details["field"] = fieldName;
+                co_return toolinsertcompat::makeBadRequestError(
+                    "Invalid payload: text field must be string or null",
+                    std::move(details));
+            }
+        }
+
+        toolinsertcompat::LinkedEntity toolEntity;
+        toolinsertcompat::LinkedEntity insertEntity;
+        if (auto err = co_await toolinsertcompat::resolveLinkedEntities(
+                toolGlobalId, insertGlobalId, toolEntity, insertEntity))
+        {
+            co_return err;
+        }
+
+        if (auto err = co_await toolinsertcompat::ensureNoActiveDuplicate(
+                toolGlobalId, insertGlobalId, seatCode, insertRole))
+        {
+            co_return err;
+        }
+
+        co_return std::nullopt;
+    }
+
+    drogon::Task<int64_t> insertBaseRow(const RowController::ParsedRequest &parsed,
+                                        const std::shared_ptr<drogon::orm::Transaction> &trans) const override
+    {
+        if (!isSafeIdentifier(schema_) || !isSafeIdentifier(baseTable_))
+        {
+            LOG_ERROR("ToolInsertCompatibilityPlanner: unsafe schema/table name");
+            throw std::runtime_error("Unsafe schema/table name");
+        }
+
+        const Json::Value &fields = parsed.payload["fields"];
+        if (!fields.isObject())
+        {
+            LOG_ERROR("ToolInsertCompatibilityPlanner: invalid payload, fields must be object");
+            throw std::runtime_error("Invalid payload: fields must be object");
+        }
+
+        std::vector<std::string> columns;
+        std::vector<std::function<void(drogon::orm::internal::SqlBinder &)>> binders;
+        for (const auto &name : fields.getMemberNames())
+        {
+            if (!toolinsertcompat::isWritableField(name))
+            {
+                continue;
+            }
+            if (!isSafeIdentifier(name))
+            {
+                LOG_ERROR(std::string("ToolInsertCompatibilityPlanner: unsafe column name: ") + name);
+                throw std::runtime_error("Unsafe column name: " + name);
+            }
+            columns.push_back(name);
+            const Json::Value value = fields[name];
+            binders.push_back([name, value](drogon::orm::internal::SqlBinder &binder) {
+                if (name == "insert_role" && value.isString())
+                {
+                    if (const auto normalizedInsertRole =
+                            toolinsertcompat::normalizeInsertRole(value.asString()))
+                    {
+                        rowadd::bindJsonValue(binder, Json::Value(*normalizedInsertRole));
+                        return;
+                    }
+                }
+                rowadd::bindJsonValue(binder, value);
+            });
+        }
+
+        std::string colsSql;
+        std::string valsSql;
+        for (size_t i = 0; i < columns.size(); ++i)
+        {
+            if (i > 0)
+            {
+                colsSql += ", ";
+                valsSql += ", ";
+            }
+            colsSql += quoteIdent(columns[i]);
+            valsSql += "$" + std::to_string(i + 1);
+        }
+        const std::string sql = "INSERT INTO " + quoteIdent(schema_) + "." + quoteIdent(baseTable_) +
+                                " (" + colsSql + ") VALUES (" + valsSql + ") RETURNING id";
+
+        auto binder = (*trans << sql);
+        for (const auto &bind : binders)
+        {
+            bind(binder);
+        }
+
+        try
+        {
+            const auto result = co_await drogon::orm::internal::SqlAwaiter(std::move(binder));
+            if (result.empty())
+            {
+                LOG_ERROR("ToolInsertCompatibilityPlanner: insert did not return id");
+                throw std::runtime_error("Insert did not return id");
+            }
+            co_return result[0]["id"].as<int64_t>();
+        }
+        catch (const drogon::orm::DrogonDbException &e)
+        {
+            const std::string dbError = e.base().what();
+            if (toolinsertcompat::isActiveDuplicateConstraintError(dbError))
+            {
+                Json::Value details(Json::objectValue);
+                const Json::Value &insertFields = parsed.payload["fields"];
+                if (insertFields.isMember("tool_global_id"))
+                {
+                    details["tool_global_id"] = insertFields["tool_global_id"];
+                }
+                if (insertFields.isMember("insert_global_id"))
+                {
+                    details["insert_global_id"] = insertFields["insert_global_id"];
+                }
+                details["insert_role"] = insertFields.isMember("insert_role")
+                                             ? insertFields["insert_role"]
+                                             : Json::Value(toolinsertcompat::effectiveInsertRole(std::nullopt));
+                details["seat_code"] = insertFields.isMember("seat_code")
+                                           ? insertFields["seat_code"]
+                                           : Json::Value();
+                details["dbError"] = dbError;
+                Logger::instance().error(
+                    "ToolInsertCompatibilityPlanner: duplicate compatibility insert rejected: " + dbError);
+                throw RowWriteError("conflict",
+                                    "Compatibility already exists",
+                                    drogon::k409Conflict,
+                                    std::move(details));
+            }
+            throw;
+        }
+    }
+
+    RowWritePlan buildWritePlan(int64_t,
+                                const RowController::ParsedRequest &,
+                                const std::unordered_map<std::string, std::string> &,
+                                const MinioClient::Config &) const override
+    {
+        return RowWritePlan{};
+    }
+
+private:
+    std::string tableName_;
+    std::string baseTable_;
+    std::string schema_;
+};
 } // namespace
 
 void RowWritePlannerRegistry::registerPlanner(const std::string &tableName,
@@ -687,6 +1059,10 @@ std::shared_ptr<RowWritePlannerRegistry> createDefaultRowWritePlannerRegistry()
     registry->registerPlanner("tech_process_versions",
                               std::make_shared<TechProcessVersionsPlanner>(
                                   "tech_process_versions",
+                                  "public"));
+    registry->registerPlanner(toolinsertcompat::kTableName,
+                              std::make_shared<ToolInsertCompatibilityPlanner>(
+                                  toolinsertcompat::kTableName,
                                   "public"));
     return registry;
 }

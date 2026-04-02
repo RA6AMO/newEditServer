@@ -1,8 +1,10 @@
 #include "Lan/RowDelete/SoftDeleteController.h"
+#include "Lan/ToolInsertCompatibilitySupport.h"
 #include "Lan/allTableList.h"
 #include "Loger/Logger.h"
 
 #include <drogon/drogon.h>
+#include <drogon/orm/Exception.h>
 #include <json/reader.h>
 
 #include <cctype>
@@ -230,16 +232,37 @@ drogon::Task<drogon::HttpResponsePtr> SoftDeleteController::restore(drogon::Http
         auto dbClient = drogon::app().getDbClient("default");
         const std::string sql = "UPDATE public." + quoteIdent(baseTable) +
             " SET is_deleted = false, deleted_at = NULL WHERE id = $1";
-        auto result = co_await dbClient->execSqlCoro(sql, parsed.rowId);
-
-        if (result.affectedRows() == 0)
+        try
         {
-            Logger::instance().error("SoftDeleteController: row not found " + baseTable + " id=" + std::to_string(parsed.rowId));
-            co_return makeErrorResponse("not_found", "Row not found", k404NotFound);
-        }
+            auto result = co_await dbClient->execSqlCoro(sql, parsed.rowId);
 
-        Logger::instance().info("SoftDeleteController: restored " + baseTable + " id=" + std::to_string(parsed.rowId));
-        co_return makeSuccessResponse(parsed.rowId);
+            if (result.affectedRows() == 0)
+            {
+                Logger::instance().error("SoftDeleteController: row not found " + baseTable + " id=" + std::to_string(parsed.rowId));
+                co_return makeErrorResponse("not_found", "Row not found", k404NotFound);
+            }
+
+            Logger::instance().info("SoftDeleteController: restored " + baseTable + " id=" + std::to_string(parsed.rowId));
+            co_return makeSuccessResponse(parsed.rowId);
+        }
+        catch (const drogon::orm::DrogonDbException &e)
+        {
+            const std::string dbError = e.base().what();
+            if (baseTable == toolinsertcompat::kTableName &&
+                toolinsertcompat::isActiveDuplicateConstraintError(dbError))
+            {
+                Json::Value details(Json::objectValue);
+                details["rowId"] = static_cast<Json::Int64>(parsed.rowId);
+                details["table"] = baseTable;
+                details["dbError"] = dbError;
+                Logger::instance().error(
+                    "SoftDeleteController: restore conflict for tool_insert_compatibility_catalog id=" +
+                    std::to_string(parsed.rowId) + " error=" + dbError);
+                co_return makeJsonResponse(makeErrorObj("conflict", "Compatibility already exists", details),
+                                           k409Conflict);
+            }
+            throw;
+        }
     }
     catch (const std::exception &e)
     {

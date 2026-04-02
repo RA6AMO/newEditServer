@@ -956,6 +956,8 @@ inline std::unordered_map<std::string, std::string> buildTableObjectTypes()
     out.emplace("blueprint_details", "blueprint_detail");
     out.emplace("tech_process_catalog", "tech_process");
     out.emplace("tech_process_versions", "tech_process_version");
+    // tool_insert_compatibility_catalog intentionally has no object_type mapping here:
+    // it is a link-table without its own global_id entry in global_object_registry.
     return out;
 }
 

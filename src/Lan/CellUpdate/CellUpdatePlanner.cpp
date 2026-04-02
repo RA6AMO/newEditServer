@@ -1,6 +1,8 @@
 #include "Lan/CellUpdate/CellUpdatePlanner.h"
 #include "Lan/CellUpdate/CellUpdateErrors.h"
+#include "Lan/CellUpdate/ToolInsertCompatibilityUpdatePlanner.h"
 #include "Lan/RowAdd/RowValidationGuards.h"
+#include "Lan/ToolInsertCompatibilitySupport.h"
 #include "Lan/allTableList.h"
 #include "TableInfoCache.h"
 
@@ -664,6 +666,10 @@ std::shared_ptr<CellUpdatePlannerRegistry> createDefaultCellUpdatePlannerRegistr
                                   "blueprint_details",
                                   "",
                                   "",
+                                  "public"));
+    registry->registerPlanner(toolinsertcompat::kTableName,
+                              std::make_shared<ToolInsertCompatibilityUpdatePlanner>(
+                                  toolinsertcompat::kTableName,
                                   "public"));
     return registry;
 }

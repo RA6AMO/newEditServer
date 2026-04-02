@@ -170,8 +170,14 @@ TableDataService::getPage(const std::string &tableName,
             }
         }
 
-        GlobalIdService globalIdService;
-        const auto globalIdsByLocal = co_await globalIdService.getGlobalIdsByLocalIds(tableName, localIds);
+        std::unordered_map<int64_t, int64_t> globalIdsByLocal;
+        std::string objectType;
+        const bool injectGlobalId = tryGetObjectTypeByTableName(baseTable, objectType);
+        if (injectGlobalId)
+        {
+            GlobalIdService globalIdService;
+            globalIdsByLocal = co_await globalIdService.getGlobalIdsByLocalIds(tableName, localIds);
+        }
 
         Json::Value rows(Json::arrayValue);
         rows.resize(0);
@@ -192,7 +198,7 @@ TableDataService::getPage(const std::string &tableName,
                 }
 
                 const auto &field = r[name];
-                if (name == "id" && !field.isNull())
+                if (injectGlobalId && name == "id" && !field.isNull())
                 {
                     const int64_t localId = field.as<int64_t>();
                     const auto it = globalIdsByLocal.find(localId);
