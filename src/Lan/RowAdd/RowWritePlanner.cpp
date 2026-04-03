@@ -1,9 +1,12 @@
 #include "Lan/RowAdd/RowWritePlanner.h"
 #include "Lan/RowAdd/DetailsCatalogPlanner.h"
+#include "Lan/RowAdd/ObjectInterfaceBindingPlanner.h"
 #include "Lan/RowAdd/RowValidationGuards.h"
 #include "Lan/RowAdd/RowWriteService.h"
+#include "Lan/RowAdd/SimpleTablePlanner.h"
 #include "Lan/RowAdd/TechProcessPlanner.h"
 #include "Lan/RowAdd/TechProcessVersionsPlanner.h"
+#include "Lan/ObjectInterfaceBindingSupport.h"
 #include "Lan/ToolInsertCompatibilitySupport.h"
 #include "Lan/allTableList.h"
 #include "Loger/Logger.h"
@@ -1059,6 +1062,19 @@ std::shared_ptr<RowWritePlannerRegistry> createDefaultRowWritePlannerRegistry()
     registry->registerPlanner("tech_process_versions",
                               std::make_shared<TechProcessVersionsPlanner>(
                                   "tech_process_versions",
+                                  "public"));
+    registry->registerPlanner("interface_catalog",
+                              std::make_shared<SimpleTablePlanner>(
+                                  "interface_catalog",
+                                  "public",
+                                  std::unordered_set<std::string>{"name", "description"},
+                                  std::unordered_set<std::string>{
+                                      "id", "is_deleted", "deleted_at", "created_at", "updated_at"},
+                                  std::unordered_set<std::string>{"name"},
+                                  std::unordered_set<std::string>{"name"}));
+    registry->registerPlanner(objectinterfacebinding::kTableName,
+                              std::make_shared<ObjectInterfaceBindingPlanner>(
+                                  objectinterfacebinding::kTableName,
                                   "public"));
     registry->registerPlanner(toolinsertcompat::kTableName,
                               std::make_shared<ToolInsertCompatibilityPlanner>(

@@ -1,6 +1,9 @@
 #include "Lan/CellUpdate/CellUpdatePlanner.h"
 #include "Lan/CellUpdate/CellUpdateErrors.h"
+#include "Lan/CellUpdate/ObjectInterfaceBindingUpdatePlanner.h"
+#include "Lan/CellUpdate/SimpleTableUpdatePlanner.h"
 #include "Lan/CellUpdate/ToolInsertCompatibilityUpdatePlanner.h"
+#include "Lan/ObjectInterfaceBindingSupport.h"
 #include "Lan/RowAdd/RowValidationGuards.h"
 #include "Lan/ToolInsertCompatibilitySupport.h"
 #include "Lan/allTableList.h"
@@ -614,6 +617,7 @@ private:
     std::string schema_;
     std::string conflictWherePredicate_;
 };
+
 } // namespace
 
 void CellUpdatePlannerRegistry::registerPlanner(const std::string &tableName,
@@ -666,6 +670,19 @@ std::shared_ptr<CellUpdatePlannerRegistry> createDefaultCellUpdatePlannerRegistr
                                   "blueprint_details",
                                   "",
                                   "",
+                                  "public"));
+    registry->registerPlanner("interface_catalog",
+                              std::make_shared<SimpleTableUpdatePlanner>(
+                                  "interface_catalog",
+                                  "public",
+                                  std::unordered_set<std::string>{"name", "description"},
+                                  std::unordered_set<std::string>{
+                                      "id", "is_deleted", "deleted_at", "created_at", "updated_at"},
+                                  std::unordered_set<std::string>{"name"},
+                                  std::unordered_set<std::string>{"name"}));
+    registry->registerPlanner(objectinterfacebinding::kTableName,
+                              std::make_shared<ObjectInterfaceBindingUpdatePlanner>(
+                                  objectinterfacebinding::kTableName,
                                   "public"));
     registry->registerPlanner(toolinsertcompat::kTableName,
                               std::make_shared<ToolInsertCompatibilityUpdatePlanner>(

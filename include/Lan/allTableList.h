@@ -900,6 +900,8 @@ inline std::unordered_map<int, std::string> buildTableNames()
     out.emplace(5, "tech_process_catalog");
     out.emplace(6, "tech_process_versions");
     out.emplace(18, "tool_insert_compatibility_catalog");
+    out.emplace(19, "interface_catalog");
+    out.emplace(20, "object_interface_binding");
     return out;
 }
 
@@ -942,6 +944,8 @@ inline std::unordered_set<std::string> buildSoftDeleteTables()
     out.emplace("tech_process_catalog");
     out.emplace("tech_process_versions");
     out.emplace("tool_insert_compatibility_catalog");
+    out.emplace("interface_catalog");
+    out.emplace("object_interface_binding");
     return out;
 }
 
@@ -956,8 +960,11 @@ inline std::unordered_map<std::string, std::string> buildTableObjectTypes()
     out.emplace("blueprint_details", "blueprint_detail");
     out.emplace("tech_process_catalog", "tech_process");
     out.emplace("tech_process_versions", "tech_process_version");
-    // tool_insert_compatibility_catalog intentionally has no object_type mapping here:
-    // it is a link-table without its own global_id entry in global_object_registry.
+    // Link/reference tables without their own global_id entries in global_object_registry
+    // intentionally have no object_type mapping here:
+    // - tool_insert_compatibility_catalog
+    // - interface_catalog
+    // - object_interface_binding
     return out;
 }
 

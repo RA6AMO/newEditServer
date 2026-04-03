@@ -1,4 +1,5 @@
 #include "Lan/RowDelete/SoftDeleteController.h"
+#include "Lan/ObjectInterfaceBindingSupport.h"
 #include "Lan/ToolInsertCompatibilitySupport.h"
 #include "Lan/allTableList.h"
 #include "Loger/Logger.h"
@@ -260,6 +261,20 @@ drogon::Task<drogon::HttpResponsePtr> SoftDeleteController::restore(drogon::Http
                     std::to_string(parsed.rowId) + " error=" + dbError);
                 co_return makeJsonResponse(makeErrorObj("conflict", "Compatibility already exists", details),
                                            k409Conflict);
+            }
+            if (baseTable == objectinterfacebinding::kTableName &&
+                objectinterfacebinding::isActiveDuplicateConstraintError(dbError))
+            {
+                Json::Value details(Json::objectValue);
+                details["rowId"] = static_cast<Json::Int64>(parsed.rowId);
+                details["table"] = baseTable;
+                details["dbError"] = dbError;
+                Logger::instance().error(
+                    "SoftDeleteController: restore conflict for object_interface_binding id=" +
+                    std::to_string(parsed.rowId) + " error=" + dbError);
+                co_return makeJsonResponse(
+                    makeErrorObj("conflict", "Object interface binding already exists", details),
+                    k409Conflict);
             }
             throw;
         }
