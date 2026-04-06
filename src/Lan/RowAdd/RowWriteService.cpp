@@ -11,6 +11,26 @@
 #include <sstream>
 #include <stdexcept>
 
+namespace
+{
+// Включайте временно при отладке, чтобы писать payload в logs/requests.
+constexpr bool kEnableRequestPayloadLogging = false;
+
+void logRequestJsonBestEffort(const RowController::ParsedRequest &parsed, const std::string &context)
+{
+    if (!kEnableRequestPayloadLogging)
+    {
+        return;
+    }
+
+    RequestJsonLogger requestLogger;
+    if (!requestLogger.log(parsed))
+    {
+        Logger::instance().warning("RowWriteService: request JSON logging skipped/failed during " + context);
+    }
+}
+} // namespace
+
 RowWriteService::RowWriteService()
     : registry_(createDefaultRowWritePlannerRegistry())
 {
@@ -111,6 +131,7 @@ drogon::Task<WriteResult> RowWriteService::write(const RowController::ParsedRequ
     // - логика конкретной таблицы/типов НЕ должна появляться здесь
     if (!parsed.payload.isObject() || !parsed.payload.isMember("table") || !parsed.payload["table"].isString())
     {
+        logRequestJsonBestEffort(parsed, "payload validation");
         Logger::instance().error("RowWriteError: invalid payload, missing table");
         throw RowWriteError("bad_request", "Invalid payload: missing table", drogon::k400BadRequest);
     }
@@ -118,6 +139,7 @@ drogon::Task<WriteResult> RowWriteService::write(const RowController::ParsedRequ
     auto planner = registry_->getPlanner(table);
     if (!planner)
     {
+        logRequestJsonBestEffort(parsed, "planner lookup");
         Json::Value details;
         details["table"] = table;
         std::ostringstream oss;
@@ -128,11 +150,22 @@ drogon::Task<WriteResult> RowWriteService::write(const RowController::ParsedRequ
 
     if (auto validationErr = co_await planner->validate(parsed))
     {
+        logRequestJsonBestEffort(parsed, "planner validation");
         std::ostringstream oss;
         oss << "RowWriteError: validation failed"
             << " code=" << validationErr->code
             << " status=" << static_cast<int>(validationErr->status)
             << " message=" << validationErr->message;
+        if (validationErr->details.isObject() && validationErr->details.isMember("field") &&
+            validationErr->details["field"].isString())
+        {
+            oss << " field=" << validationErr->details["field"].asString();
+        }
+        if (validationErr->details.isObject() && validationErr->details.isMember("table") &&
+            validationErr->details["table"].isString())
+        {
+            oss << " table=" << validationErr->details["table"].asString();
+        }
         Logger::instance().error(oss.str());
         throw RowWriteError(validationErr->code,
                             validationErr->message,
@@ -149,13 +182,6 @@ drogon::Task<WriteResult> RowWriteService::write(const RowController::ParsedRequ
         throw RowWriteError("internal", "MinioPlugin is not initialized", drogon::k500InternalServerError);
     }
     MinioClient &minioClient = minioPlugin->client();
-/*
-    RequestJsonLogger requestLogger;
-    if (!requestLogger.log(parsed))
-    {
-        Logger::instance().warning("RowWriteService: request JSON logging skipped/failed before insertBaseRow");
-    }
-*/
     // Вставка базовой строки — делегируется planner-у.
     const int64_t rowId = co_await planner->insertBaseRow(parsed, trans);
 

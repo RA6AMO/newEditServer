@@ -21,10 +21,23 @@ const std::set<std::string> kWritableFields = {
 
 const std::set<std::string> kServerManagedFields = {
     "id",
+    "owner_object_type",
+    "owner_name",
+    "interface_name",
     "is_deleted",
     "deleted_at",
     "created_at",
     "updated_at"};
+
+const std::unordered_map<std::string, std::string> kAllowedOwnerObjectTypes = {
+    {"milling_tool", "milling_tool_catalog"},
+    {"special_milling_tool", "special_milling_tool_catalog"},
+    {"drilling_tool", "drilling_tool_catalog"},
+    {"thread_milling_tool", "thread_milling_tool_catalog"},
+    {"reamer_tool", "reamer_tool_catalog"},
+    {"countersink_tool", "countersink_tool_catalog"},
+    {"counterbore_tool", "counterbore_tool_catalog"},
+    {"tap_tool", "tap_tool_catalog"}};
 
 const std::unordered_map<std::string, std::string> kRoleAliases = {
     {"in", "in"},
@@ -33,6 +46,48 @@ const std::unordered_map<std::string, std::string> kRoleAliases = {
     {"out", "out"},
     {"output", "out"},
     {"выход", "out"}};
+
+constexpr std::string_view kRestoreBlockedByDeletedParentErrorPrefix =
+    "Cannot restore object_interface_binding:";
+
+struct OwnerReference
+{
+    int64_t globalId = 0;
+    int64_t objectId = 0;
+    std::string objectType;
+    std::string tableName;
+};
+
+bool isSafeIdentifier(const std::string &name)
+{
+    if (name.empty())
+    {
+        return false;
+    }
+    for (const char c : name)
+    {
+        if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_'))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string quoteIdent(const std::string &name)
+{
+    return "\"" + name + "\"";
+}
+
+std::optional<std::string> ownerTableNameForObjectType(const std::string &objectType)
+{
+    const auto it = kAllowedOwnerObjectTypes.find(objectType);
+    if (it == kAllowedOwnerObjectTypes.end())
+    {
+        return std::nullopt;
+    }
+    return it->second;
+}
 } // namespace
 
 namespace objectinterfacebinding
@@ -159,6 +214,11 @@ bool isInterfaceDeleteRestrictedError(const std::string &dbError)
     return dbError.find("object_interface_binding_interface_id_fk") != std::string::npos;
 }
 
+bool isRestoreBlockedByDeletedParentError(const std::string &dbError)
+{
+    return dbError.find(std::string(kRestoreBlockedByDeletedParentErrorPrefix)) != std::string::npos;
+}
+
 ValidationError makeBadRequestError(std::string message, Json::Value details)
 {
     ValidationError err;
@@ -212,13 +272,13 @@ std::optional<ValidationError> validateTextFields(const Json::Value &fields,
     return std::nullopt;
 }
 
-drogon::Task<std::optional<ValidationError>> resolveCreateReferences(const int64_t ownerGlobalId,
-                                                                     const int64_t interfaceId)
+drogon::Task<std::optional<ValidationError>> resolveOwnerReference(const int64_t ownerGlobalId,
+                                                                   OwnerReference &outRef)
 {
     auto dbClient = drogon::app().getDbClient("default");
 
     const auto ownerRows = co_await dbClient->execSqlCoro(
-        "SELECT global_id FROM public.global_object_registry WHERE global_id = $1",
+        "SELECT object_type, object_id FROM public.global_object_registry WHERE global_id = $1",
         ownerGlobalId);
     if (ownerRows.empty())
     {
@@ -230,6 +290,72 @@ drogon::Task<std::optional<ValidationError>> resolveCreateReferences(const int64
             std::move(details));
     }
 
+    const auto &ownerRow = ownerRows.front();
+    outRef.globalId = ownerGlobalId;
+    outRef.objectType = ownerRow["object_type"].as<std::string>();
+    outRef.objectId = ownerRow["object_id"].as<int64_t>();
+
+    const auto ownerTable = ownerTableNameForObjectType(outRef.objectType);
+    if (!ownerTable)
+    {
+        Json::Value details(Json::objectValue);
+        details["field"] = "owner_global_id";
+        details["owner_global_id"] = static_cast<Json::Int64>(ownerGlobalId);
+        details["owner_object_type"] = outRef.objectType;
+        details["owner_object_id"] = static_cast<Json::Int64>(outRef.objectId);
+        co_return makeBadRequestError(
+            "Invalid payload: owner_global_id points to unsupported object type",
+            std::move(details));
+    }
+
+    outRef.tableName = *ownerTable;
+    if (!isSafeIdentifier(outRef.tableName))
+    {
+        throw std::runtime_error("Unsafe owner table name: " + outRef.tableName);
+    }
+
+    const std::string sql =
+        "SELECT is_deleted FROM public." + quoteIdent(outRef.tableName) + " WHERE id = $1";
+    const auto objectRows = co_await dbClient->execSqlCoro(sql, outRef.objectId);
+    if (objectRows.empty())
+    {
+        Json::Value details(Json::objectValue);
+        details["field"] = "owner_global_id";
+        details["owner_global_id"] = static_cast<Json::Int64>(ownerGlobalId);
+        details["owner_object_type"] = outRef.objectType;
+        details["owner_table"] = outRef.tableName;
+        details["owner_object_id"] = static_cast<Json::Int64>(outRef.objectId);
+        co_return makeBadRequestError(
+            "Invalid payload: owner_global_id points to missing owner object",
+            std::move(details));
+    }
+
+    if (!objectRows.front()["is_deleted"].isNull() && objectRows.front()["is_deleted"].as<bool>())
+    {
+        Json::Value details(Json::objectValue);
+        details["field"] = "owner_global_id";
+        details["owner_global_id"] = static_cast<Json::Int64>(ownerGlobalId);
+        details["owner_object_type"] = outRef.objectType;
+        details["owner_table"] = outRef.tableName;
+        details["owner_object_id"] = static_cast<Json::Int64>(outRef.objectId);
+        co_return makeBadRequestError(
+            "Invalid payload: owner object is soft deleted",
+            std::move(details));
+    }
+
+    co_return std::nullopt;
+}
+
+drogon::Task<std::optional<ValidationError>> resolveCreateReferences(const int64_t ownerGlobalId,
+                                                                     const int64_t interfaceId)
+{
+    OwnerReference ownerRef;
+    if (auto err = co_await resolveOwnerReference(ownerGlobalId, ownerRef))
+    {
+        co_return err;
+    }
+
+    auto dbClient = drogon::app().getDbClient("default");
     const auto interfaceRows = co_await dbClient->execSqlCoro(
         "SELECT is_deleted FROM public.interface_catalog WHERE id = $1",
         interfaceId);

@@ -362,3 +362,103 @@ CREATE TRIGGER trg_cascade_soft_delete_from_milling_tool_catalog
 AFTER UPDATE OF is_deleted, deleted_at ON public.milling_tool_catalog
 FOR EACH ROW
 EXECUTE FUNCTION public.cascade_soft_delete_from_milling_tool_catalog();
+
+-- Trigger function: refresh_oib_owner_fields_from_catalog
+-- Что делает:
+-- - AFTER UPDATE OF name на owner catalog-таблицах
+--   синхронизирует owner_object_type/owner_name в object_interface_binding.
+CREATE OR REPLACE FUNCTION public.refresh_oib_owner_fields_from_catalog()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  v_object_type TEXT;
+BEGIN
+  IF to_regclass('public.object_interface_binding') IS NULL THEN
+    RETURN NEW;
+  END IF;
+
+  IF TG_NARGS < 1 OR TG_ARGV[0] IS NULL OR TG_ARGV[0] = '' THEN
+    RAISE EXCEPTION 'refresh_oib_owner_fields_from_catalog requires owner object_type argument';
+  END IF;
+
+  IF NEW.global_id IS NULL OR NEW.name IS NOT DISTINCT FROM OLD.name THEN
+    RETURN NEW;
+  END IF;
+
+  v_object_type := TG_ARGV[0];
+
+  UPDATE public.object_interface_binding b
+     SET owner_object_type = v_object_type,
+         owner_name = NEW.name
+   WHERE b.owner_global_id = NEW.global_id
+     AND (
+       b.owner_object_type IS DISTINCT FROM v_object_type OR
+       b.owner_name IS DISTINCT FROM NEW.name
+     );
+
+  RETURN NEW;
+END;
+$$;
+
+-- Trigger function: cascade_soft_delete_from_owner_to_oib
+-- Что делает:
+-- - AFTER UPDATE OF is_deleted, deleted_at на owner catalog-таблицах
+--   каскадирует soft-delete/restore в object_interface_binding по owner_global_id.
+CREATE OR REPLACE FUNCTION public.cascade_soft_delete_from_owner_to_oib()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF to_regclass('public.object_interface_binding') IS NULL THEN
+    RETURN NEW;
+  END IF;
+
+  IF NEW.global_id IS NULL THEN
+    RETURN NEW;
+  END IF;
+
+  IF (NEW.is_deleted IS NOT DISTINCT FROM OLD.is_deleted)
+     AND (NEW.deleted_at IS NOT DISTINCT FROM OLD.deleted_at) THEN
+    RETURN NEW;
+  END IF;
+
+  IF NEW.is_deleted = true THEN
+    UPDATE public.object_interface_binding b
+       SET is_deleted = true,
+           deleted_at = now()
+     WHERE b.owner_global_id = NEW.global_id
+       AND (b.is_deleted IS DISTINCT FROM true OR b.deleted_at IS NULL);
+  ELSE
+    UPDATE public.object_interface_binding b
+       SET is_deleted = false,
+           deleted_at = NULL
+     WHERE b.owner_global_id = NEW.global_id
+       AND EXISTS (
+         SELECT 1
+           FROM public.interface_catalog i
+          WHERE i.id = b.interface_id
+            AND i.is_deleted = false
+       )
+       AND (b.is_deleted IS DISTINCT FROM false OR b.deleted_at IS NOT NULL);
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_refresh_oib_owner_from_mtool
+  ON public.milling_tool_catalog;
+
+CREATE TRIGGER trg_refresh_oib_owner_from_mtool
+AFTER UPDATE OF name ON public.milling_tool_catalog
+FOR EACH ROW
+EXECUTE FUNCTION public.refresh_oib_owner_fields_from_catalog('milling_tool');
+
+DROP TRIGGER IF EXISTS trg_cascade_oib_from_mtool
+  ON public.milling_tool_catalog;
+
+CREATE TRIGGER trg_cascade_oib_from_mtool
+AFTER UPDATE OF is_deleted, deleted_at ON public.milling_tool_catalog
+FOR EACH ROW
+EXECUTE FUNCTION public.cascade_soft_delete_from_owner_to_oib();

@@ -1070,6 +1070,8 @@ std::shared_ptr<RowWritePlannerRegistry> createDefaultRowWritePlannerRegistry()
                                   std::unordered_set<std::string>{"name", "description"},
                                   std::unordered_set<std::string>{
                                       "id", "is_deleted", "deleted_at", "created_at", "updated_at"},
+                                  std::unordered_set<std::string>{
+                                      "id", "is_deleted", "deleted_at", "created_at", "updated_at"},
                                   std::unordered_set<std::string>{"name"},
                                   std::unordered_set<std::string>{"name"}));
     registry->registerPlanner(objectinterfacebinding::kTableName,

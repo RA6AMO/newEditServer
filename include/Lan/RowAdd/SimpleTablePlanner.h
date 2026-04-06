@@ -13,6 +13,7 @@ public:
                        std::string schema,
                        std::unordered_set<std::string> writableFields,
                        std::unordered_set<std::string> serverManagedFields,
+                       std::unordered_set<std::string> ignoredInputFields,
                        std::unordered_set<std::string> requiredNonNullFields,
                        std::unordered_set<std::string> nonBlankTextFields = {});
 
@@ -32,6 +33,7 @@ private:
     std::string schema_;
     std::unordered_set<std::string> writableFields_;
     std::unordered_set<std::string> serverManagedFields_;
+    std::unordered_set<std::string> ignoredInputFields_;
     std::unordered_set<std::string> requiredNonNullFields_;
     std::unordered_set<std::string> nonBlankTextFields_;
 };

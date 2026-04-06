@@ -1,0 +1,28 @@
+{
+  "attachments" : [],
+  "payload" : 
+  {
+    "attachments" : [],
+    "fields" : 
+    {
+      "created_at" : "2026-04-06T22:56:34",
+      "deleted_at" : "2026-04-06T22:56:34",
+      "description" : "ert",
+      "is_deleted" : false,
+      "name" : "ret",
+      "updated_at" : "2026-04-06T22:56:34"
+    },
+    "meta" : {},
+    "table" : "interface_catalog",
+    "types" : 
+    {
+      "created_at" : "Date",
+      "deleted_at" : "Date",
+      "description" : "String",
+      "is_deleted" : "Boolean",
+      "name" : "String",
+      "updated_at" : "Date"
+    }
+  },
+  "timestamp" : "2026-04-06T19:56:38.964Z"
+}

@@ -138,6 +138,7 @@ SimpleTablePlanner::SimpleTablePlanner(std::string tableName,
                                        std::string schema,
                                        std::unordered_set<std::string> writableFields,
                                        std::unordered_set<std::string> serverManagedFields,
+                                       std::unordered_set<std::string> ignoredInputFields,
                                        std::unordered_set<std::string> requiredNonNullFields,
                                        std::unordered_set<std::string> nonBlankTextFields)
     : tableName_(std::move(tableName)),
@@ -145,6 +146,7 @@ SimpleTablePlanner::SimpleTablePlanner(std::string tableName,
       schema_(std::move(schema)),
       writableFields_(std::move(writableFields)),
       serverManagedFields_(std::move(serverManagedFields)),
+      ignoredInputFields_(std::move(ignoredInputFields)),
       requiredNonNullFields_(std::move(requiredNonNullFields)),
       nonBlankTextFields_(std::move(nonBlankTextFields))
 {
@@ -230,6 +232,10 @@ SimpleTablePlanner::validate(const RowController::ParsedRequest &parsed) const
 
     for (const auto &name : fields.getMemberNames())
     {
+        if (ignoredInputFields_.find(name) != ignoredInputFields_.end())
+        {
+            continue;
+        }
         if (serverManagedFields_.find(name) != serverManagedFields_.end())
         {
             err.code = "bad_request";
@@ -272,6 +278,10 @@ SimpleTablePlanner::validate(const RowController::ParsedRequest &parsed) const
 
     for (const auto &name : types.getMemberNames())
     {
+        if (ignoredInputFields_.find(name) != ignoredInputFields_.end())
+        {
+            continue;
+        }
         if (serverManagedFields_.find(name) != serverManagedFields_.end())
         {
             err.code = "bad_request";

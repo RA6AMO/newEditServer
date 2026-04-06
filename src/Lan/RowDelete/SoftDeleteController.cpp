@@ -249,6 +249,22 @@ drogon::Task<drogon::HttpResponsePtr> SoftDeleteController::restore(drogon::Http
         catch (const drogon::orm::DrogonDbException &e)
         {
             const std::string dbError = e.base().what();
+            if (baseTable == objectinterfacebinding::kTableName &&
+                objectinterfacebinding::isRestoreBlockedByDeletedParentError(dbError))
+            {
+                Json::Value details(Json::objectValue);
+                details["rowId"] = static_cast<Json::Int64>(parsed.rowId);
+                details["table"] = baseTable;
+                details["dbError"] = dbError;
+                Logger::instance().error(
+                    "SoftDeleteController: restore blocked for object_interface_binding id=" +
+                    std::to_string(parsed.rowId) + " error=" + dbError);
+                co_return makeJsonResponse(
+                    makeErrorObj("conflict",
+                                 "Cannot restore object interface binding while owner or interface is soft-deleted",
+                                 details),
+                    k409Conflict);
+            }
             if (baseTable == toolinsertcompat::kTableName &&
                 toolinsertcompat::isActiveDuplicateConstraintError(dbError))
             {

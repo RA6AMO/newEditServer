@@ -33,6 +33,7 @@ std::optional<std::string> normalizeRole(std::string_view value);
 bool isAllowedRole(const std::string &value);
 bool isActiveDuplicateConstraintError(const std::string &dbError);
 bool isInterfaceDeleteRestrictedError(const std::string &dbError);
+bool isRestoreBlockedByDeletedParentError(const std::string &dbError);
 
 ValidationError makeBadRequestError(std::string message, Json::Value details = Json::nullValue);
 ValidationError makeConflictError(std::string message, Json::Value details = Json::nullValue);

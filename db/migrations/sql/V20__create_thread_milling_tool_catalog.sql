@@ -394,3 +394,19 @@ CREATE TRIGGER trg_cascade_soft_delete_from_thread_milling_tool_catalog
 AFTER UPDATE OF is_deleted, deleted_at ON public.thread_milling_tool_catalog
 FOR EACH ROW
 EXECUTE FUNCTION public.cascade_soft_delete_from_thread_milling_tool_catalog();
+
+DROP TRIGGER IF EXISTS trg_refresh_oib_owner_from_tmtool
+  ON public.thread_milling_tool_catalog;
+
+CREATE TRIGGER trg_refresh_oib_owner_from_tmtool
+AFTER UPDATE OF name ON public.thread_milling_tool_catalog
+FOR EACH ROW
+EXECUTE FUNCTION public.refresh_oib_owner_fields_from_catalog('thread_milling_tool');
+
+DROP TRIGGER IF EXISTS trg_cascade_oib_from_tmtool
+  ON public.thread_milling_tool_catalog;
+
+CREATE TRIGGER trg_cascade_oib_from_tmtool
+AFTER UPDATE OF is_deleted, deleted_at ON public.thread_milling_tool_catalog
+FOR EACH ROW
+EXECUTE FUNCTION public.cascade_soft_delete_from_owner_to_oib();
