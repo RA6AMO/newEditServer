@@ -1,0 +1,14 @@
+{
+  "body" : 
+  {
+    "lengthBytes" : 0,
+    "reason" : "disabled",
+    "skipped" : true
+  },
+  "contentType" : 0,
+  "method" : "GET",
+  "path" : "/interfaceCatalog/lookup",
+  "peerIp" : "192.168.56.1",
+  "query" : "query=&offset=0&limit=50",
+  "timestamp" : "2026-04-07T11:31:24.646Z"
+}

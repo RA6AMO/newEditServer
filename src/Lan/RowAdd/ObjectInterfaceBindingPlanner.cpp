@@ -96,11 +96,9 @@ ObjectInterfaceBindingPlanner::validate(const RowController::ParsedRequest &pars
     {
         if (objectinterfacebinding::isServerManagedField(fieldName))
         {
-            Json::Value details(Json::objectValue);
-            details["field"] = fieldName;
-            co_return objectinterfacebinding::makeBadRequestError(
-                "Invalid payload: field is managed by server",
-                std::move(details));
+            // Generic row-add clients may send server-managed columns. Ignore them here;
+            // insertBaseRow() already persists only writable fields.
+            continue;
         }
         if (!objectinterfacebinding::isWritableField(fieldName))
         {
@@ -132,11 +130,7 @@ ObjectInterfaceBindingPlanner::validate(const RowController::ParsedRequest &pars
     {
         if (objectinterfacebinding::isServerManagedField(typeName))
         {
-            Json::Value details(Json::objectValue);
-            details["field"] = typeName;
-            co_return objectinterfacebinding::makeBadRequestError(
-                "Invalid payload: type key is managed by server",
-                std::move(details));
+            continue;
         }
         if (!objectinterfacebinding::isWritableField(typeName))
         {

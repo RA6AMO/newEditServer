@@ -1,0 +1,34 @@
+{
+  "attachments" : [],
+  "payload" : 
+  {
+    "attachments" : [],
+    "fields" : 
+    {
+      "created_at" : "2026-04-07T14:50:18",
+      "deleted_at" : "2026-04-07T14:50:18",
+      "interface_id" : 1,
+      "is_deleted" : false,
+      "is_primary" : false,
+      "notes" : "",
+      "owner_global_id" : 1,
+      "role" : "in",
+      "updated_at" : "2026-04-07T14:50:18"
+    },
+    "meta" : {},
+    "table" : "object_interface_binding",
+    "types" : 
+    {
+      "created_at" : "Date",
+      "deleted_at" : "Date",
+      "interface_id" : "Integer",
+      "is_deleted" : "Boolean",
+      "is_primary" : "Boolean",
+      "notes" : "String",
+      "owner_global_id" : "Integer",
+      "role" : "String",
+      "updated_at" : "Date"
+    }
+  },
+  "timestamp" : "2026-04-07T11:38:01.343Z"
+}

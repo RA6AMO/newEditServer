@@ -14,7 +14,7 @@
 namespace
 {
 // Включайте временно при отладке, чтобы писать payload в logs/requests.
-constexpr bool kEnableRequestPayloadLogging = false;
+constexpr bool kEnableRequestPayloadLogging = true;
 
 void logRequestJsonBestEffort(const RowController::ParsedRequest &parsed, const std::string &context)
 {
