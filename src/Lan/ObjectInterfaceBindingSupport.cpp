@@ -37,7 +37,8 @@ const std::unordered_map<std::string, std::string> kAllowedOwnerObjectTypes = {
     {"reamer_tool", "reamer_tool_catalog"},
     {"countersink_tool", "countersink_tool_catalog"},
     {"counterbore_tool", "counterbore_tool_catalog"},
-    {"tap_tool", "tap_tool_catalog"}};
+    {"tap_tool", "tap_tool_catalog"},
+    {"spindle_tool_holder", "spindle_tool_holder_catalog"}};
 
 const std::unordered_map<std::string, std::string> kRoleAliases = {
     {"in", "in"},
