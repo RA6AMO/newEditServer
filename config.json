@@ -229,6 +229,66 @@
             "batch_size": 100,
             "use_advisory_lock": true,
             "advisory_lock_key": 739017
+          },
+          {
+            "table": "spindle_tool_holder_catalog",
+            "retention_days": 0,
+            "retention_hours": 0,
+            "retention_minutes": 0,
+            "retention_seconds": 3,
+            "batch_size": 100,
+            "use_advisory_lock": true,
+            "advisory_lock_key": 739018
+          },
+          {
+            "table": "spindle_collet_catalog",
+            "retention_days": 0,
+            "retention_hours": 0,
+            "retention_minutes": 0,
+            "retention_seconds": 3,
+            "batch_size": 100,
+            "use_advisory_lock": true,
+            "advisory_lock_key": 739019
+          },
+          {
+            "table": "spindle_arbor_catalog",
+            "retention_days": 0,
+            "retention_hours": 0,
+            "retention_minutes": 0,
+            "retention_seconds": 3,
+            "batch_size": 100,
+            "use_advisory_lock": true,
+            "advisory_lock_key": 739020
+          },
+          {
+            "table": "spindle_adapter_catalog",
+            "retention_days": 0,
+            "retention_hours": 0,
+            "retention_minutes": 0,
+            "retention_seconds": 3,
+            "batch_size": 100,
+            "use_advisory_lock": true,
+            "advisory_lock_key": 739021
+          },
+          {
+            "table": "object_interface_binding",
+            "retention_days": 0,
+            "retention_hours": 0,
+            "retention_minutes": 0,
+            "retention_seconds": 3,
+            "batch_size": 100,
+            "use_advisory_lock": true,
+            "advisory_lock_key": 739022
+          },
+          {
+            "table": "interface_catalog",
+            "retention_days": 0,
+            "retention_hours": 0,
+            "retention_minutes": 0,
+            "retention_seconds": 3,
+            "batch_size": 100,
+            "use_advisory_lock": true,
+            "advisory_lock_key": 739023
           }
         ]
       }
