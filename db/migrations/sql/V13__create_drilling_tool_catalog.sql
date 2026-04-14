@@ -15,9 +15,9 @@ CREATE TABLE IF NOT EXISTS public.drilling_tool_catalog (
     -- tool_construction: конструкция сверла
     tool_construction TEXT NOT NULL,
     -- brand_id: производитель/бренд
-    brand_id BIGINT NULL,
+    brand_id TEXT NULL,
     -- shank_type_id: тип хвостовика/посадки
-    shank_type_id BIGINT NULL,
+    --shank_type_id BIGINT NULL,
     -- mounting_type: общий способ крепления/посадки инструмента
     mounting_type TEXT NULL,
     -- coolant_through: признак подачи СОЖ через инструмент

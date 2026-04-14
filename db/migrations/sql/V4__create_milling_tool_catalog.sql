@@ -20,10 +20,10 @@ CREATE TABLE IF NOT EXISTS public.milling_tool_catalog (
     -- (например: solid, indexable)
     tool_construction TEXT NOT NULL,
     -- brand_id: производитель/бренд
-    brand_id BIGINT NULL,
+    brand_id TEXT NULL,
     -- shank_type_id: тип хвостовика для инструмента с хвостовиком
     -- (например: цилиндрический, Weldon, конус и т.п.)
-    shank_type_id BIGINT NULL,
+    -- shank_type_id BIGINT NULL,
     -- mounting_type: общий способ крепления/посадки инструмента
     -- Используется как более широкая классификация, чем shank_type_id.
     -- (например: shank, arbor, shell_mill_arbor, modular)

@@ -6,8 +6,8 @@ CREATE TABLE IF NOT EXISTS public.counterbore_tool_catalog (
 
     child_type_id BIGINT NULL,
     counterbore_type TEXT NOT NULL,
-    brand_id BIGINT NULL,
-    shank_type_id BIGINT NULL,
+    brand_id TEXT NULL,
+    --shank_type_id BIGINT NULL,
     mounting_type TEXT NULL,
     coolant_through BOOLEAN NULL,
 

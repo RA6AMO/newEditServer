@@ -9,8 +9,8 @@ CREATE TABLE IF NOT EXISTS public.tap_tool_catalog (
     thread_standard_family TEXT NOT NULL,
     thread_designation TEXT NOT NULL,
     hole_type TEXT NOT NULL,
-    brand_id BIGINT NULL,
-    shank_type_id BIGINT NULL,
+    brand_id TEXT NULL,
+    --shank_type_id BIGINT NULL,
     mounting_type TEXT NULL,
     coolant_through BOOLEAN NULL,
 

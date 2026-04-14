@@ -131,7 +131,7 @@ drogon::Task<WriteResult> RowWriteService::write(const RowController::ParsedRequ
     // - логика конкретной таблицы/типов НЕ должна появляться здесь
     if (!parsed.payload.isObject() || !parsed.payload.isMember("table") || !parsed.payload["table"].isString())
     {
-        logRequestJsonBestEffort(parsed, "payload validation");
+        //logRequestJsonBestEffort(parsed, "payload validation");
         Logger::instance().error("RowWriteError: invalid payload, missing table");
         throw RowWriteError("bad_request", "Invalid payload: missing table", drogon::k400BadRequest);
     }
@@ -139,7 +139,7 @@ drogon::Task<WriteResult> RowWriteService::write(const RowController::ParsedRequ
     auto planner = registry_->getPlanner(table);
     if (!planner)
     {
-        logRequestJsonBestEffort(parsed, "planner lookup");
+        //logRequestJsonBestEffort(parsed, "planner lookup");
         Json::Value details;
         details["table"] = table;
         std::ostringstream oss;
@@ -150,7 +150,7 @@ drogon::Task<WriteResult> RowWriteService::write(const RowController::ParsedRequ
 
     if (auto validationErr = co_await planner->validate(parsed))
     {
-        logRequestJsonBestEffort(parsed, "planner validation");
+        //logRequestJsonBestEffort(parsed, "planner validation");
         std::ostringstream oss;
         oss << "RowWriteError: validation failed"
             << " code=" << validationErr->code

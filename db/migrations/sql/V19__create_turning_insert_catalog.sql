@@ -17,7 +17,9 @@ CREATE TABLE IF NOT EXISTS public.turning_insert_catalog (
     -- manufacturer_code: артикул/код производителя
     manufacturer_code TEXT NULL,
     -- brand_id: производитель/бренд
-    brand_id BIGINT NULL,
+    --brand_id BIGINT NULL,
+    -- brand_id: производитель/бренд
+    brand_id TEXT NULL,
 
     -- Классификация и эксплуатационные признаки
     application_group TEXT NULL,

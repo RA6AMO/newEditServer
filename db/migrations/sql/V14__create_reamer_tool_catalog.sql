@@ -6,8 +6,8 @@ CREATE TABLE IF NOT EXISTS public.reamer_tool_catalog (
 
     child_type_id BIGINT NULL,
     reamer_type TEXT NOT NULL,
-    brand_id BIGINT NULL,
-    shank_type_id BIGINT NULL,
+    brand_id TEXT NULL,
+    --shank_type_id BIGINT NULL,
     mounting_type TEXT NULL,
     coolant_through BOOLEAN NULL,
 

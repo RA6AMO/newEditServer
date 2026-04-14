@@ -13,7 +13,9 @@ CREATE TABLE IF NOT EXISTS public.turning_holder_catalog (
     -- manufacturer_code: артикул/код производителя
     manufacturer_code TEXT NULL,
     -- brand_id: производитель/бренд
-    brand_id BIGINT NULL,
+    --brand_id BIGINT NULL,
+    -- brand_id: производитель/бренд
+    brand_id TEXT NULL,
 
     -- mounting_type: тип базовой посадки/крепления инструмента в станке или адаптере
     mounting_type TEXT NULL,
