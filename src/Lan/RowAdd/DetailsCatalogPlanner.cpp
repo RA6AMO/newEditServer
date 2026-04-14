@@ -506,6 +506,11 @@ RowWritePlan DetailsCatalogPlanner::buildWritePlan(int64_t rowId,
         meta.isObject() && meta.isMember("blueprintCorrelations") ? meta["blueprintCorrelations"] : Json::Value(Json::objectValue);
 
     Json::Value staticWarnings(Json::arrayValue);
+    const bool hasPartNumber = payload.isMember("fields") &&
+                               payload["fields"].isObject() &&
+                               payload["fields"].isMember("part_number") &&
+                               payload["fields"]["part_number"].isString();
+    const std::string partNumber = hasPartNumber ? payload["fields"]["part_number"].asString() : std::string();
     Json::Value blueprintBootstrap(Json::objectValue);
     std::set<std::string> blueprintDbNames;
     if (blueprintMeta.isObject())
@@ -587,7 +592,7 @@ RowWritePlan DetailsCatalogPlanner::buildWritePlan(int64_t rowId,
 
     DbOp bootstrapOp;
     bootstrapOp.debugName = "bootstrap_blueprint_and_tech_process";
-    bootstrapOp.exec = [rowId, blueprintBootstrap, blueprintDbNames, techProcessDbNames](const std::shared_ptr<drogon::orm::Transaction> &trans, Json::Value &runtimeExtra) -> drogon::Task<void> {
+    bootstrapOp.exec = [rowId, partNumber, blueprintBootstrap, blueprintDbNames, techProcessDbNames](const std::shared_ptr<drogon::orm::Transaction> &trans, Json::Value &runtimeExtra) -> drogon::Task<void> {
         if (!runtimeExtra.isObject())
         {
             runtimeExtra = Json::Value(Json::objectValue);
@@ -645,7 +650,7 @@ RowWritePlan DetailsCatalogPlanner::buildWritePlan(int64_t rowId,
                     "VALUES ($1, $2, $3, $4, $5) RETURNING id";
                 auto binder = (*trans << sql);
                 binder << rowId;
-                binder << dbName;
+                binder << partNumber;
                 binder << ("TP " + dbName);
                 binder << "main";
                 binder << "черновик";

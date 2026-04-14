@@ -680,6 +680,46 @@ std::shared_ptr<CellUpdatePlannerRegistry> createDefaultCellUpdatePlannerRegistr
                                       "id", "is_deleted", "deleted_at", "created_at", "updated_at"},
                                   std::unordered_set<std::string>{"name"},
                                   std::unordered_set<std::string>{"name"}));
+    registry->registerPlanner("tech_process_catalog",
+                              std::make_shared<SimpleTableUpdatePlanner>(
+                                  "tech_process_catalog",
+                                  "public",
+                                  std::unordered_set<std::string>{"name", "process_kind", "status", "notes"},
+                                  std::unordered_set<std::string>{
+                                      "id",
+                                      "global_id",
+                                      "detail_id",
+                                      "detail_global_id",
+                                      "process_code",
+                                      "version_of_process",
+                                      "is_deleted",
+                                      "deleted_at",
+                                      "created_at",
+                                      "updated_at"},
+                                  std::unordered_set<std::string>{"name", "process_kind", "status"},
+                                  std::unordered_set<std::string>{"name", "process_kind", "status"}));
+    registry->registerPlanner("tech_process_versions",
+                              std::make_shared<SimpleTableUpdatePlanner>(
+                                  "tech_process_versions",
+                                  "public",
+                                  std::unordered_set<std::string>{
+                                      "status",
+                                      "change_reason",
+                                      "change_summary",
+                                      "effective_from",
+                                      "effective_to"},
+                                  std::unordered_set<std::string>{
+                                      "id",
+                                      "techc_process_id",
+                                      "versionname_num",
+                                      "revision",
+                                      "file_version_quantity",
+                                      "is_deleted",
+                                      "deleted_at",
+                                      "created_at",
+                                      "updated_at"},
+                                  std::unordered_set<std::string>{"status"},
+                                  std::unordered_set<std::string>{"status"}));
     registry->registerPlanner(objectinterfacebinding::kTableName,
                               std::make_shared<ObjectInterfaceBindingUpdatePlanner>(
                                   objectinterfacebinding::kTableName,
