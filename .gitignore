@@ -54,4 +54,8 @@ Thumbs.db
 *.swp
 *.swo
 
+### Local deployment helpers
+deploy/
+scripts/
+
 

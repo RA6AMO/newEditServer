@@ -124,3 +124,37 @@ LEXXES, [07.12.2025 21:16]
 flyway -configFiles=flyway.conf migrate
 
 flyway -configFiles=flyway.conf clean
+
+### Команды для показа / автозапуска workshop-app
+
+# Проверить, что Docker, PostgreSQL и автозапуск приложения включены
+systemctl is-enabled docker
+systemctl is-enabled postgresql
+systemctl is-enabled workshop-app.service
+
+# Проверить состояние приложения после старта VM
+systemctl status workshop-app.service --no-pager
+journalctl -u workshop-app.service -n 100 --no-pager
+
+# Перезапустить приложение после новой сборки
+systemctl restart workshop-app.service
+systemctl status workshop-app.service --no-pager
+
+# Если нужно переустановить unit из репозитория
+cp /root/workshop-server/deploy/workshop-app.service /etc/systemd/system/workshop-app.service
+systemctl daemon-reload
+systemctl enable workshop-app.service
+systemctl restart workshop-app.service
+
+# Проверить, что MinIO контейнер поднят
+docker ps --format '{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}'
+docker logs --tail 100 minio
+
+# Проверить доступность MinIO и приложения
+curl http://127.0.0.1:9000/minio/health/live
+curl http://127.0.0.1:8080
+ss -ltnp | egrep '(:8080|:9000|:5432)\b'
+
+# Пересобрать проект и сразу перезапустить сервис
+cmake --build /root/workshop-server/build -j
+systemctl restart workshop-app.service

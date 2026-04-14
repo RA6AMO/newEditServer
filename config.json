@@ -46,7 +46,7 @@
     {
       "name": "MinioPlugin",
       "config": {
-        "endpoint": "192.168.56.101:9000",
+        "endpoint": "127.0.0.1:9000",
         "access_key": "root",
         "secret_key": "root123longpassword",
         "bucket": "fordata",
@@ -295,7 +295,7 @@
     }
   ],
   "minio": {
-    "endpoint": "192.168.56.101:9000",
+    "endpoint": "127.0.0.1:9000",
     "access_key": "root",
     "secret_key": "root123longpassword",
     "bucket": "fordata",
