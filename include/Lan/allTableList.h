@@ -118,7 +118,7 @@ inline const std::vector<InstrumentCatalogSpec> kInstrumentCatalogSpecs = {
             {
                 1004,
                 "face_mills_catalog",
-                {},
+                {"neck_diameter_mm", "neck_length_mm"},
                 {"face_mill", "Торцевые", "торцевые", "Торцевая", "торцевая"},
             },
             {
@@ -188,8 +188,6 @@ inline const std::vector<InstrumentCatalogSpec> kInstrumentCatalogSpecs = {
                     "arbor_hole_diameter_mm",
                     "hub_diameter_mm",
                     "head_diameter_mm",
-                    "neck_diameter_mm",
-                    "neck_length_mm",
                     "reach_length_mm",
                     "undercut_depth_mm",
                     "cutting_width_mm",
@@ -291,7 +289,7 @@ inline const std::vector<InstrumentCatalogSpec> kInstrumentCatalogSpecs = {
             {
                 3002,
                 "spot_drills_catalog",
-                {
+                {"neck_diameter_mm", "neck_length_mm",
                     "pilot_diameter_mm",
                     "pilot_length_mm",
                     "countersink_angle_deg",
@@ -304,7 +302,7 @@ inline const std::vector<InstrumentCatalogSpec> kInstrumentCatalogSpecs = {
             {
                 3003,
                 "center_drills_catalog",
-                {
+                {"neck_diameter_mm", "neck_length_mm",
                     "min_diameter_mm",
                     "step_increment_mm",
                     "step_count",
@@ -314,7 +312,7 @@ inline const std::vector<InstrumentCatalogSpec> kInstrumentCatalogSpecs = {
             {
                 3004,
                 "step_drills_catalog",
-                {
+                {"neck_diameter_mm", "neck_length_mm",
                     "pilot_diameter_mm",
                     "pilot_length_mm",
                     "countersink_angle_deg",
@@ -324,7 +322,7 @@ inline const std::vector<InstrumentCatalogSpec> kInstrumentCatalogSpecs = {
             {
                 3005,
                 "gun_drills_catalog",
-                {
+                {"neck_diameter_mm", "neck_length_mm",
                     "pilot_diameter_mm",
                     "pilot_length_mm",
                     "countersink_angle_deg",
