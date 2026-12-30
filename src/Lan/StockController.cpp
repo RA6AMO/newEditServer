@@ -33,6 +33,15 @@ public:
             auto body = req->getJsonObject();
             if (!body || !body->isObject())
                 co_return error(k400BadRequest,"Неверный запрос");
+            if ((*body)["action"].isString() && (*body)["action"].asString() == "relations") {
+                auto db = app().getDbClient("default");
+                auto result = co_await db->execSqlCoro("SELECT public.relation_catalog()::text");
+                auto response = HttpResponse::newHttpResponse();
+                response->setContentTypeCode(CT_APPLICATION_JSON);
+                response->addHeader("Cache-Control","no-store");
+                response->setBody(result[0][0].as<std::string>());
+                co_return response;
+            }
             const auto json = Json::writeString(Json::StreamWriterBuilder(),*body);
             auto db = app().getDbClient("default");
             auto result = co_await db->execSqlCoro("SELECT v::text, v->>'error' FROM public.workshop_stock($1::jsonb) AS t(v)",json);
