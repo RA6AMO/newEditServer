@@ -293,33 +293,22 @@ drogon::Task<drogon::HttpResponsePtr> CellUpdateController::updateBlueprint(drog
         {
             blueprintName = draft["name"].asString();
         }
-        std::string revision = "bootstrap";
-        if (draft.isMember("revision") && draft["revision"].isString())
-        {
-            revision = draft["revision"].asString();
-            if (revision.empty())
-            {
-                revision = "bootstrap";
-            }
-        }
-        std::string status = "черновик";
-        if (draft.isMember("status") && draft["status"].isString() && !draft["status"].asString().empty())
-        {
-            status = draft["status"].asString();
-        }
-        const bool hasComment = draft.isMember("comment") && draft["comment"].isString();
-        std::string notes;
-        if (hasComment)
-        {
-            notes = draft["comment"].asString();
-        }
+        // Older clients send default values even when the operator only picked a file.
+        const bool patch = draft.get("editMetadata", false).asBool();
+        const auto field = [&](const char *key) -> std::string {
+            return patch && draft[key].isString() ? draft[key].asString() : std::string{};
+        };
+        const auto revision = field("revision");
+        const auto status = field("status");
+        const auto notes = field("comment");
 
         auto updateBinder = (*dbClient
                              << "UPDATE public.blueprint_details "
                                 "SET bucket = $1, object_key = $2, filename_original = $3, mime_type = $4, "
                                 "size_bytes = $5, blue_name = COALESCE(NULLIF($6, ''), blue_name), "
-                                "revision = $7, status = $8, notes = CASE WHEN $9 THEN $10 ELSE notes END, updated_at = now() "
-                                "WHERE id = $11 AND detail_id = $12");
+                                "revision = COALESCE(NULLIF($7, ''), revision), status = COALESCE(NULLIF($8, ''), status), "
+                                "notes = COALESCE(NULLIF($9, ''), notes), updated_at = now() "
+                                "WHERE id = $10 AND detail_id = $11 AND COALESCE(object_key,'') = $12 AND NOT is_deleted");
         updateBinder << bucket
                      << objectKey
                      << filename
@@ -328,10 +317,10 @@ drogon::Task<drogon::HttpResponsePtr> CellUpdateController::updateBlueprint(drog
                      << blueprintName
                      << revision
                      << status
-                     << hasComment
                      << notes
                      << blueprintId
-                     << detailId;
+                     << detailId
+                     << oldObjectKey;
         const auto updateRes = co_await orm::internal::SqlAwaiter(std::move(updateBinder));
         if (updateRes.affectedRows() == 0)
         {
