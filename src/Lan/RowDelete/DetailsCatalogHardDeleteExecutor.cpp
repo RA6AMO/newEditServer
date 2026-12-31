@@ -19,8 +19,17 @@ drogon::Task<HardDeleteResult> DetailsCatalogHardDeleteExecutor::execute(const H
 
     auto dbClient = drogon::app().getDbClient("default");
 
-    auto catalogRows = co_await dbClient->execSqlCoro(
-        "SELECT id FROM public.details_catalog WHERE id = $1",
+    // Child executors update detail counters on their own connections.
+    // Use a transaction-level lock shared with guard_detail_restore, not a row lock.
+    auto guard = co_await dbClient->newTransactionCoro();
+    auto lock = co_await guard->execSqlCoro(
+        "SELECT pg_try_advisory_xact_lock(47001, hashint8($1::bigint)) AS acquired", request.rowId);
+    if (!lock[0]["acquired"].as<bool>())
+        throw HardDeleteError("busy", "Очистка детали уже выполняется", drogon::k409Conflict);
+
+    auto catalogRows = co_await guard->execSqlCoro(
+        "SELECT id, is_deleted, EXISTS (SELECT FROM public.stock_fixture_detail WHERE detail_id = $1) AS linked "
+        "FROM public.details_catalog WHERE id = $1",
         request.rowId);
 
     if (catalogRows.empty())
@@ -29,6 +38,9 @@ drogon::Task<HardDeleteResult> DetailsCatalogHardDeleteExecutor::execute(const H
                                 std::to_string(request.rowId));
         co_return result;
     }
+
+    if (!catalogRows[0]["is_deleted"].as<bool>() || catalogRows[0]["linked"].as<bool>())
+        throw HardDeleteError("conflict", "Деталь активна или связана с оснасткой", drogon::k409Conflict);
 
     auto techProcessExecutor = executorRegistry_->getExecutor("tech_process_catalog");
     if (!techProcessExecutor)
@@ -105,7 +117,7 @@ drogon::Task<HardDeleteResult> DetailsCatalogHardDeleteExecutor::execute(const H
         }
     }
 
-    auto delResult = co_await dbClient->execSqlCoro(
+    auto delResult = co_await guard->execSqlCoro(
         "DELETE FROM public.details_catalog WHERE id = $1",
         request.rowId);
 

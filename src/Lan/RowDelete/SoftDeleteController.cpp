@@ -174,6 +174,12 @@ drogon::Task<drogon::HttpResponsePtr> SoftDeleteController::softDelete(drogon::H
     }
     catch (const std::exception &e)
     {
+        const std::string reason = e.what();
+        if (reason.find("Сначала спишите остаток") != std::string::npos ||
+            reason.find("Сначала верните или спишите") != std::string::npos)
+            co_return makeErrorResponse("stock_balance",
+                "У позиции есть остаток. Сначала оформите возврат или списание в разделе «Склад и оснастка».",
+                k409Conflict);
         LOG_ERROR(std::string("softDelete fatal error: ") + e.what());
         co_return makeErrorResponse("internal", "Internal error: " + std::string(e.what()), k500InternalServerError);
     }

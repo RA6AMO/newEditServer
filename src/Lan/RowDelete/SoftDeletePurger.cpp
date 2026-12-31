@@ -72,12 +72,15 @@ drogon::Task<int> SoftDeletePurger::runOnce()
     int purged = 0;
     try
     {
+        const std::string eligible = baseTable == "details_catalog"
+            ? " AND NOT EXISTS (SELECT FROM public.stock_fixture_detail f WHERE f.detail_id=details_catalog.id)"
+            : "";
         const std::string sql =
             "SELECT id FROM public." + quoteIdent(baseTable) +
             " WHERE is_deleted = TRUE"
             " AND deleted_at IS NOT NULL"
             " AND deleted_at <= now() - ($1::bigint * interval '1 second')"
-            " ORDER BY deleted_at ASC"
+            + eligible + " ORDER BY deleted_at ASC"
             " LIMIT $2";
 
         auto rows = co_await dbClient->execSqlCoro(sql, cfg_.retentionSeconds, static_cast<int64_t>(cfg_.batchSize));

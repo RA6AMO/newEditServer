@@ -56,7 +56,7 @@ drogon::Task<HardDeleteResult> CatalogWithImagesHardDeleteExecutor::execute(cons
     auto dbClient = drogon::app().getDbClient("default");
 
     const std::string catalogSql =
-        "SELECT id FROM " + quoteIdent(spec_.schema) + "." + quoteIdent(spec_.catalogTable) + " WHERE id = $1";
+        "SELECT id, is_deleted, coalesce(qty_in_use,0) + coalesce(qty_on_stock,0)::bigint AS balance FROM " + quoteIdent(spec_.schema) + "." + quoteIdent(spec_.catalogTable) + " WHERE id = $1";
     auto catalogRows = co_await dbClient->execSqlCoro(catalogSql, request.rowId);
 
     if (catalogRows.empty())
@@ -65,6 +65,9 @@ drogon::Task<HardDeleteResult> CatalogWithImagesHardDeleteExecutor::execute(cons
                                  " not found or already deleted: id=" + std::to_string(request.rowId));
         co_return result;
     }
+
+    if (!catalogRows[0]["is_deleted"].as<bool>() || catalogRows[0]["balance"].as<int64_t>() != 0)
+        throw HardDeleteError("conflict", "Позиция активна или имеет остаток", drogon::k409Conflict);
 
     const std::string imagesSql =
         "SELECT id, big_bucket, big_object_key, small_bucket, small_object_key "
